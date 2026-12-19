@@ -14,23 +14,35 @@ from . import printer
 from .render import Item, _frame, _grid_actor, _part_actor, _text
 
 
-def read_scene(path):
+def read_scene(path, metadata=False):
     # Use the same embedded binary triangles as the portable viewer. No HTML
     # execution, network service or imports from the user's design.
     page = path.read_text(encoding="utf8")
     model = json.JSONDecoder().raw_decode(page.split("const data=", 1)[1])[0]
 
-    def decode(items):
+    def decode(items, faces, features):
         result = []
-        for encoded, color in items:
+        for index, (encoded, color) in enumerate(items):
             pts = np.frombuffer(base64.b64decode(encoded), dtype="<f4").reshape(-1, 3).astype(float)
             if not len(pts) or not np.isfinite(pts).all():
                 raise ValueError("Empty geometry")
-            mesh = Mesh(pts, np.arange(len(pts)).reshape(-1, 3), np.empty(0))
+            mesh = Mesh(
+                pts,
+                np.arange(len(pts)).reshape(-1, 3),
+                np.frombuffer(base64.b64decode(faces[index]), dtype="<i4") if faces else np.empty(0),
+            )
+            mesh.features = features[index] if features else {}
             result.append(Item(mesh, tuple(color)))
         return result
 
-    return decode(model["layout"]), decode(model["assembled"]), model["sizes"]
+    scene = (
+        decode(model["layout"], model.get("faces"), model.get("features")),
+        decode(model["assembled"], model.get("assembly_faces"), model.get("assembly_features")),
+        model["sizes"],
+    )
+    if metadata:
+        return (*scene, model.get("names", []), model.get("assembly_names", []))
+    return scene
 
 
 class Viewer:
@@ -77,11 +89,25 @@ class Viewer:
         self.assembled = None
         self.stamp = None
         self.last_message = None
+        from .inspect_view import Inspector
+
+        self.inspector = Inspector(self)
+        self.revision = None
+        self.shortcuts = _text(
+            "D dimensions     Click to select or measure     [  ] revisions     L latest     P sliced preview",
+            0.035,
+            0.012,
+            13,
+        )
+        self.renderer.AddViewProp(self.shortcuts)
         self.reload()
 
-    def reload(self):
+    def reload(self, revision=None):
         stamp = self.preview.stat().st_mtime_ns
-        layout, assembly, sizes = read_scene(self.preview)
+        path = revision if revision else self.preview
+        layout, assembly, sizes, self.part_names, self.assembly_names = read_scene(path, True)
+        self.revision = int(revision.stem) if revision else None
+        (self.folder / "selection.json").unlink(missing_ok=True)
         assembled = bool(assembly) and self.assembled is not False
         self.show(assembly if assembled else layout, assembled, bool(assembly), sizes)
         self.layout, self.assembly, self.sizes = layout, assembly, sizes
@@ -105,8 +131,11 @@ class Viewer:
         self.assembled = assembled
         old_span = np.linalg.norm(np.ptp(self.verts, axis=0)) if self.stamp else None
         self.verts = verts - center
+        self.names = self.assembly_names if assembled else self.part_names
+        self.inspector.refresh(lo, hi, center, items)
         self.title.SetInput(
             self.folder.name.replace("_", " ").title()
+            + (f"   /   Revision {self.revision}" if self.revision else "")
             + ("   /   Assembled" if assembled else "   /   Print layout")
         )
         self.dimensions.SetInput("\n".join(sizes))
@@ -131,6 +160,36 @@ class Viewer:
         if key == "space" and self.assembly:
             self.show(self.layout if self.assembled else self.assembly, not self.assembled, True, self.sizes)
             self.reset_scale()
+        elif key == "d":
+            self.inspector.toggle()
+        elif key in ("bracketleft", "bracketright", "l"):
+            versions = sorted((self.folder / "revisions").glob("[0-9]*.html"))
+            index = next(
+                (i for i, path in enumerate(versions) if int(path.stem) == self.revision), len(versions)
+            )
+            if key == "bracketleft":
+                if (
+                    self.revision is None
+                    and versions
+                    and versions[-1].with_suffix(".py").is_file()
+                    and versions[-1].with_suffix(".py").read_bytes()
+                    == (self.folder / (self.folder.name + ".py")).read_bytes()
+                ):
+                    index -= 1
+                index = max(0, index - 1)
+            else:
+                index = len(versions) if key == "l" else index + 1
+            self.reload(versions[index] if index < len(versions) else None)
+            self.reset_scale()
+        elif key == "p":
+            from .extras import open_slice
+
+            try:
+                if self.revision is not None:
+                    raise ValueError("Press L for the current version first.")
+                open_slice(self.folder)
+            except (OSError, ValueError, RuntimeError) as exc:
+                self.inspector.info.SetInput(str(exc)[:100])
         elif key == "Home":
             self.reset()
         else:

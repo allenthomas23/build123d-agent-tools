@@ -20,6 +20,7 @@ def inputs(args):
     files = {source, printer.ROOT / "cad.toml", printer.calibration_path}
     for folder in (source.parent, printer.ROOT / "cadkit", printer.ROOT / "parts"):
         files.update(folder.glob("*.py"))
+    files.update(source.parent.glob("original.*"))
     return dict(
         source=str(source),
         hashes={str(f): digest(f.read_bytes()) for f in files if f.exists()},
@@ -107,6 +108,10 @@ def print_job(args, slice_part):
         if printer.connection.get("use_ams")
         else "external spool"
     )
+    from .extras import cost
+
+    if cost(plate["grams"]):
+        print("Estimated filament cost for this plate:", cost(plate["grams"]))
     print(
         f"READY, NOT SENT. {printer.name}, plate {index}: {plate['objects']}. "
         f"{math.ceil(plate['minutes'])} min, {math.ceil(plate['grams'])} g {printer.material}, {feed}. "

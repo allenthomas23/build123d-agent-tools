@@ -8,7 +8,7 @@ import numpy as np
 from .render import PALETTE
 
 
-def write(result, items, assembled):
+def write(result, items, assembled, assembled_names=()):
     def encode(items):
         meshes = []
         for i, item in enumerate(items):
@@ -17,14 +17,21 @@ def write(result, items, assembled):
             meshes.append([base64.b64encode(triangles).decode(), PALETTE[i % len(PALETTE)]])
         return meshes
 
+    def faces(group):
+        return [base64.b64encode(np.asarray(i.mesh.face_ids, dtype="<i4")).decode() for i in group]
+
     data = dict(
+        names=list(result.parts),
+        assembly_names=list(assembled_names),
+        features=[i.mesh.features for i in items],
+        assembly_features=[i.mesh.features for i in assembled],
+        faces=faces(items),
+        assembly_faces=faces(assembled),
         image=base64.b64encode((result.out_dir / "views.png").read_bytes()).decode(),
         layout=encode(items),
         assembled=encode(assembled),
         sizes=[
-            f"{name.replace('_', ' ').capitalize()}   "
-            + " × ".join(f"{n:.1f}" for n in p.size)
-            + " mm"
+            f"{name.replace('_', ' ').capitalize()}   " + " × ".join(f"{n:.1f}" for n in p.size) + " mm"
             for name, p in result.parts.items()
         ],
     )

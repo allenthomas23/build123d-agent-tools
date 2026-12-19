@@ -217,7 +217,7 @@ def build(
     if images:
         from .preview import write
 
-        write(result, items, asm_items)
+        write(result, items, asm_items, list(assembled) if asm_items else [])
     if not overrides:
         from .library import snapshot
 

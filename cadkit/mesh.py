@@ -11,9 +11,11 @@ from vtk.util import numpy_support
 
 @dataclass
 class Mesh:
-    verts: np.ndarray     # (n, 3) float
-    tris: np.ndarray      # (m, 3) int
+    verts: np.ndarray  # (n, 3) float
+    tris: np.ndarray  # (m, 3) int
     face_ids: np.ndarray  # (m,) index into shape.faces() of the face each triangle came from
+
+    features: dict | None = None
 
     @classmethod
     def of(cls, shape, tolerance: float | None = None) -> "Mesh":
@@ -21,7 +23,10 @@ class Mesh:
         if tolerance is None:
             tolerance = max(0.005, shape.bounding_box().diagonal * 0.0005)
         verts, tris, ids, offset = [], [], [], 0
+        features = {}
         for i, face in enumerate(shape.faces()):
+            if face.geom_type.name == "CYLINDER":
+                features[str(i)] = {"cylindrical_diameter_mm": round(face.radius * 2, 4)}
             fv, ft = face.tessellate(tolerance, angular_tolerance=0.2)
             if not ft:
                 continue
@@ -31,7 +36,7 @@ class Mesh:
             offset += len(fv)
         if not tris:
             return cls(np.zeros((0, 3)), np.zeros((0, 3), dtype=np.int64), np.zeros(0, dtype=np.int64))
-        return cls(np.vstack(verts), np.vstack(tris), np.concatenate(ids))
+        return cls(np.vstack(verts), np.vstack(tris), np.concatenate(ids), features)
 
     @property
     def corners(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

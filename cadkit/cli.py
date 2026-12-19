@@ -79,6 +79,9 @@ def main(argv: list[str] | None = None) -> int:
     group.add_argument("--profile")
     group.add_argument("--volume", nargs=3, type=float, metavar=("X", "Y", "Z"))
     cfg.add_argument("--material")
+    cfg.add_argument("--spool-price", type=float)
+    cfg.add_argument("--spool-grams", type=float, default=1000)
+    cfg.add_argument("--currency", default="USD")
     cfg.add_argument("--preset", help="filament preset for this material")
     cfg.add_argument("--bed", help="exact build plate name")
     cfg.add_argument("--process", help="exact process preset")
@@ -104,6 +107,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("printer", help="show the active printer profile")
     sub.add_parser("check-env", help="check the install and that rendering works")
 
+    from .extras import register
+
+    extra_commands = register(sub)
     args = parser.parse_args(argv)
     if args.command is None:
         parser.print_help()
@@ -125,6 +131,7 @@ def main(argv: list[str] | None = None) -> int:
             printer.layer_height = planning.layer_height(args.settings, printer.PROFILE["layers"]["height"])
 
         return {
+            **extra_commands,
             "live": live.serve,
             "configure": setup.configure,
             "calibrate": setup.calibrate,
@@ -189,6 +196,11 @@ def _build(args, images: bool = True):
         print(f"BUILD FAILED: {exc}", file=sys.stderr)
         return None, 1
     print(summary(result))
+    from .review import checklist
+    import json
+
+    for finding in checklist(json.loads((result.out_dir / "report.json").read_text())):
+        print("Review:", finding)
     return result, 0 if result.ok else 3
 
 

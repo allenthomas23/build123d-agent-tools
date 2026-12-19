@@ -43,6 +43,14 @@ def snapshot(path, result):
         version = len(versions) + 1
         (folder / f"{version:05}.py").write_bytes(source)
         record(result.name, "revision", version=version, params=result.params, passed=result.ok)
+    else:
+        version = int(versions[-1].stem)
+    if result.images:
+        import shutil
+
+        dst = folder / f"{version:05}.html"
+        if not dst.exists():
+            shutil.copyfile(result.out_dir / "preview.html", dst)
 
 
 def history(args):

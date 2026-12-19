@@ -253,6 +253,10 @@ class SliceResult:
             "  presets: " + " | ".join(self.presets[k] for k in ("machine", "process", "filament")),
             f"  bed: {self.presets['bed_type']}",
         ]
+        from .extras import cost
+
+        if cost(self.filament_g):
+            lines.append("  estimated filament cost: " + cost(self.filament_g))
         if len(self.details) > 1:
             for plate in self.details:
                 lines.append(

@@ -54,6 +54,16 @@ def update(path, section, values):
 
 def configure(args):
     values = {}
+    if args.spool_price is not None:
+        if not all(
+            math.isfinite(x) and x > 0 for x in (args.spool_price, args.spool_grams)
+        ) or not re.fullmatch("[A-Za-z]{3}", args.currency):
+            raise ValueError("Use a positive price and spool weight, plus a three-letter currency.")
+        update(
+            printer.LOCAL_PATH,
+            "cost",
+            dict(price=args.spool_price, grams=args.spool_grams, currency=args.currency.upper()),
+        )
     if args.preset and not args.material:
         raise ValueError("Choose the material for this preset.")
     if args.profile:
