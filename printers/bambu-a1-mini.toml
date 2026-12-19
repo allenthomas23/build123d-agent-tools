@@ -1,9 +1,3 @@
-# Bambu Lab A1 mini, 0.4 mm nozzle.
-#
-# The clearances and hole compensation are starting values for PLA on a
-# well-tuned machine. Print parts/examples/clearance_test.py once, see which
-# pegs fit how, and adjust [clearance] and [holes] to match your printer.
-# To add another printer, copy this file, edit it, and set `printer` in cad.toml.
 
 name = "Bambu Lab A1 mini"
 notes = """Open frame bed-slinger: PLA, PETG and TPU print well. ABS and ASA warp \

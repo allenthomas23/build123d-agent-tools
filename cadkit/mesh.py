@@ -59,7 +59,7 @@ class Mesh:
         points.SetData(numpy_support.numpy_to_vtk(self.verts, deep=True))
         cells = np.hstack([np.full((len(self.tris), 1), 3), self.tris]).ravel()
         polys = vtk.vtkCellArray()
-        polys.SetCells(len(self.tris), numpy_support.numpy_to_vtkIdTypeArray(cells, deep=True))
+        polys.ImportLegacyFormat(numpy_support.numpy_to_vtkIdTypeArray(cells, deep=True))
         poly = vtk.vtkPolyData()
         poly.SetPoints(points)
         poly.SetPolys(polys)

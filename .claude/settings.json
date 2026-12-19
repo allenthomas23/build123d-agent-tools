@@ -1,15 +1,16 @@
 {
   "permissions": {
     "allow": [
-      "Bash(uv run cad:*)",
-      "Bash(uv sync)",
-      "Read(./out/**)"
+      "Bash(uv run cad build:*)",
+      "Bash(uv run cad new:*)",
+      "Bash(uv run cad list)",
+      "Bash(uv run cad printer)",
+      "Bash(uv run cad slice:*)",
+      "Bash(uv run cad doctor)",
+      "Bash(uv run cad live:*)",
+      "Bash(uv sync)"
     ],
-    "ask": [
-      "Bash(uv run cad print:*)"
-    ],
-    "deny": [
-      "Read(./local.toml)"
-    ]
+    "ask": ["Bash(uv run cad print:*)", "Bash(uv run cad setup-printer:*)"],
+    "deny": ["Read(./local.toml)"]
   }
 }

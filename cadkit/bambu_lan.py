@@ -12,13 +12,13 @@ from __future__ import annotations
 
 import ftplib
 import json
-import os
+import io
 import socket
 import ssl
 import threading
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import paho.mqtt.client as mqtt
@@ -38,50 +38,61 @@ class PrinterError(Exception):
 class Connection:
     ip: str
     serial: str
-    access_code: str
+    access_code: str = field(repr=False)
     ca_file: Path | None
 
     @classmethod
     def from_config(cls, ca_file: Path | None) -> "Connection":
         cfg = printer.connection
-        code = os.environ.get("BAMBU_ACCESS_CODE") or cfg.get("access_code", "")
-        missing = [k for k, v in (("ip", cfg.get("ip")), ("serial", cfg.get("serial")), ("access_code", code)) if not v]
-        if missing:
-            raise PrinterError(
-                f"The printer connection isn't set up yet (missing {', '.join(missing)} in local.toml). "
-                "Run `uv run cad setup-printer` in a terminal to enter it."
-            )
-        return cls(cfg["ip"].strip(), cfg["serial"].strip().upper(), str(code).strip(), ca_file)
+        from .setup import credential
+
+        if not cfg.get("ip") or not cfg.get("serial") or cfg.get("profile") != printer.profile_id:
+            raise PrinterError("Connect this printer with cad setup-printer first.")
+        if not ca_file:
+            raise PrinterError("No printer certificates. Install Bambu Studio first.")
+        code = credential(cfg["serial"])
+        if not code:
+            raise PrinterError("Run cad setup-printer to save the code in your keychain.")
+        return cls(cfg["ip"], cfg["serial"], code, ca_file)
 
     def tls(self) -> ssl.SSLContext:
-        if self.ca_file and cfg_bool("verify_tls", True):
-            ctx = ssl.create_default_context(cafile=str(self.ca_file))
-            ctx.check_hostname = False  # the certificate names the serial, not the IP; checked by hand below
-            ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT  # Bambu's CA lacks extensions Python 3.13 insists on
-        else:
-            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
+        if not self.ca_file:
+            raise PrinterError("Printer certificates unavailable. Reinstall Bambu Studio.")
+        ctx = ssl.create_default_context(cafile=str(self.ca_file))
+        ctx.check_hostname = False  # verify serial before login
+        ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
         ctx.maximum_version = ssl.TLSVersion.TLSv1_2
         return ctx
 
     def check_identity(self, sock: ssl.SSLSocket) -> None:
         cert = sock.getpeercert()
         if not cert:
-            return  # not verifying (no CA file); nothing to compare
+            raise PrinterError("No verified printer identity.")
         names = [v for rdn in cert.get("subject", ()) for k, v in rdn if k == "commonName"]
-        if names and self.serial not in names:
+        if names != [self.serial]:
             raise PrinterError(
-                f"The printer at {self.ip} has serial {names[0]}, not {self.serial} as local.toml says. "
+                f"The printer at {self.ip} does not match the configured serial. "
                 "Check the IP address and serial number."
             )
 
 
-def cfg_bool(key: str, default: bool) -> bool:
-    return bool(printer.connection.get(key, default))
+class VerifiedClient(mqtt.Client):
+    def _ssl_wrap_socket(self, tcp_sock):
+        # Paho sends credentials before on_connect, including on reconnects.
+        sock = super()._ssl_wrap_socket(tcp_sock)
+        try:
+            self.identity_check(sock)
+        except Exception:
+            sock.close()
+            raise
+        return sock
 
 
-# ---------------------------------------------------------------- MQTT
+def ready(state):
+    if state.get("gcode_state") not in {"IDLE", "FINISH"} or state.get("print_error") or state.get("hms"):
+        raise PrinterError("Printer isn't confirmed ready. Check its screen. " + describe(state))
+    if state.get("nozzle_diameter") and float(state["nozzle_diameter"]) != printer.nozzle:
+        raise PrinterError("Printer nozzle differs from the selected profile.")
 
 
 class Mqtt:
@@ -91,8 +102,15 @@ class Mqtt:
         self.updated = threading.Event()
         self._connected = threading.Event()
         self._rc = None
-        self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"cadkit-{uuid.uuid4().hex[:8]}",
-                                  protocol=mqtt.MQTTv311)
+        self.client = VerifiedClient(
+            mqtt.CallbackAPIVersion.VERSION2,
+            client_id=f"cadkit-{uuid.uuid4().hex[:8]}",
+            protocol=mqtt.MQTTv311,
+            reconnect_on_failure=False,
+        )
+        if not hasattr(mqtt.Client, "_ssl_wrap_socket"):
+            raise PrinterError("Unsupported MQTT client. Restore the locked dependencies.")
+        self.client.identity_check = conn.check_identity
         self.client.username_pw_set("bblp", conn.access_code)
         self.client.tls_set_context(conn.tls())
         self.client.on_connect = self._on_connect
@@ -100,13 +118,17 @@ class Mqtt:
 
     def __enter__(self) -> "Mqtt":
         try:
-            self.client.connect(self.conn.ip, int(printer.connection.get("mqtt_port", MQTT_PORT)), keepalive=30)
+            self.client.connect(
+                self.conn.ip, int(printer.connection.get("mqtt_port", MQTT_PORT)), keepalive=30
+            )
         except (OSError, ssl.SSLError) as exc:
             raise PrinterError(_network_hint(self.conn.ip, exc)) from None
         self.client.loop_start()
         if not self._connected.wait(15):
             self.client.loop_stop()
-            raise PrinterError(f"The printer at {self.conn.ip} didn't answer. Is it on and on the same network?")
+            raise PrinterError(
+                f"The printer at {self.conn.ip} didn't answer. Is it on and on the same network?"
+            )
         if isinstance(self._rc, str):  # connected to the wrong printer
             self.client.loop_stop()
             raise PrinterError(self._rc)
@@ -158,8 +180,10 @@ class Mqtt:
 
 def _network_hint(ip: str, exc: Exception) -> str:
     if isinstance(exc, ssl.SSLCertVerificationError):
-        return (f"The printer at {ip} presented a certificate Bambu Lab's CA didn't sign ({exc.verify_message}). "
-                "If you're sure it's your printer, set verify_tls = false under [printer] in local.toml.")
+        return (
+            f"The printer at {ip} presented a certificate Bambu Lab's CA didn't sign ({exc.verify_message}). "
+            "Check your printer address and Bambu Studio installation."
+        )
     if isinstance(exc, (socket.timeout, TimeoutError)):
         return f"Timed out reaching the printer at {ip}. Is it on and on the same network?"
     return f"Couldn't reach the printer at {ip}: {exc}"
@@ -221,7 +245,7 @@ class _ImplicitFTPS(ftplib.FTP_TLS):
         return conn, size
 
 
-def upload(conn: Connection, local: Path, remote_name: str) -> str:
+def upload(conn: Connection, local: bytes, remote_name: str) -> str:
     """Upload a file to the printer's storage; returns its path there."""
     remote_dir = printer.connection.get("upload_dir") or printer.PROFILE.get("lan", {}).get("upload_dir", "/")
     remote = remote_dir.rstrip("/") + "/" + remote_name
@@ -232,7 +256,7 @@ def upload(conn: Connection, local: Path, remote_name: str) -> str:
         ftp.login("bblp", conn.access_code)
         ftp.prot_p()
         ftp.voidcmd("TYPE I")
-        with local.open("rb") as f, ftp.transfercmd(f"STOR {remote}") as data:
+        with io.BytesIO(local) as f, ftp.transfercmd(f"STOR {remote}") as data:
             while chunk := f.read(1 << 16):
                 data.sendall(chunk)
             # No TLS unwrap here: the printer never answers it and the upload would hang.
@@ -281,13 +305,15 @@ def start(conn: Connection, remote_name: str, title: str, plate: int = 1) -> dic
     }
     with Mqtt(conn) as m:
         m.wait_for(lambda s: "gcode_state" in s, 10)
-        if m.state.get("gcode_state") in BUSY_STATES:
-            raise PrinterError(f"The printer is busy ({describe(m.state)}). Nothing was started.")
+        ready(m.state)
         before_error = m.state.get("print_error", 0)
         m.request(payload)
         started = m.wait_for(
-            lambda s: s.get("gcode_state") in {"PREPARE", "RUNNING"} or s.get("print_error", 0) not in (0, before_error)
-            or s.get("gcode_state") == "FAILED",
+            lambda s: (
+                s.get("gcode_state") in {"PREPARE", "RUNNING"}
+                or s.get("print_error", 0) not in (0, before_error)
+                or s.get("gcode_state") == "FAILED"
+            ),
             90,
         )
         state = dict(m.state)
@@ -295,8 +321,14 @@ def start(conn: Connection, remote_name: str, title: str, plate: int = 1) -> dic
         raise PrinterError(
             "Sent the print, but the printer didn't start within 90 seconds. Look at its screen. "
             "If it shows nothing, the start URL may be wrong for this model: older models (X1, P1, A1) take "
-            "start_url = \"file:///sdcard/{file}\", newer ones \"ftp:///{file}\" (under [printer] in local.toml)."
+            'start_url = "file:///sdcard/{file}", newer ones "ftp:///{file}" (under [printer] in local.toml).'
         )
+    if (
+        state.get("gcode_state") == "RUNNING"
+        and state.get("subtask_name")
+        and state.get("subtask_name") != title
+    ):
+        raise PrinterError("Another job was reported. Check the screen before doing anything else.")
     if state.get("gcode_state") == "FAILED" or state.get("print_error"):
         raise PrinterError(f"The printer reported a problem: {describe(state)}. Check its screen.")
     return state

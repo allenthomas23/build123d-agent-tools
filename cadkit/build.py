@@ -41,22 +41,31 @@ class Result:
 def load_module(path: Path, overrides: dict[str, str]):
     spec = importlib.util.spec_from_file_location(f"part_{path.stem}", path)
     module = importlib.util.module_from_spec(spec)
+    tree = ast.parse(path.read_text(encoding="utf8"), str(path))
+    remaining = dict(overrides)
+    for node in tree.body:
+        if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+            continue
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        if len(targets) != 1 or not isinstance(targets[0], ast.Name):
+            continue
+        key = targets[0].id
+        if key.isupper() and key in remaining:
+            raw = remaining.pop(key)
+            try:
+                value = ast.literal_eval(raw)
+            except (ValueError, SyntaxError):
+                value = raw
+            node.value = ast.parse(repr(value), mode="eval").body
+    if remaining:
+        raise BuildError(f"Unknown parameter: {', '.join(remaining)}")
     sys.path.insert(0, str(path.parent))
     try:
-        spec.loader.exec_module(module)
+        exec(compile(ast.fix_missing_locations(tree), str(path), "exec"), module.__dict__)
     finally:
         sys.path.remove(str(path.parent))
     if not callable(getattr(module, "make", None)):
         raise BuildError(f"{path.name} has no make() function")
-    for key, raw in overrides.items():
-        if not hasattr(module, key):
-            known = ", ".join(params_of(module)) or "none"
-            raise BuildError(f"{path.name} has no parameter {key}. Parameters: {known}")
-        try:
-            value = ast.literal_eval(raw)
-        except (ValueError, SyntaxError):
-            value = raw
-        setattr(module, key, value)
     return module
 
 
@@ -64,7 +73,9 @@ def params_of(module) -> dict:
     """The part's parameters: UPPERCASE constants assigned at the top of its own file."""
     tree = ast.parse(Path(module.__file__).read_text())
     names = [
-        t.id for node in tree.body if isinstance(node, (ast.Assign, ast.AnnAssign))
+        t.id
+        for node in tree.body
+        if isinstance(node, (ast.Assign, ast.AnnAssign))
         for t in (node.targets if isinstance(node, ast.Assign) else [node.target])
         if isinstance(t, ast.Name) and t.id.isupper() and not t.id.startswith("_")
     ]
@@ -93,23 +104,38 @@ def on_plate(part):
     return part.moved(bd.Location((-bb.center().X, -bb.center().Y, -bb.min.Z)))
 
 
-def build(path: Path, overrides: dict[str, str] | None = None, images: bool = True) -> Result:
+def build(
+    path: Path, overrides: dict[str, str] | None = None, images: bool = True, destination: Path | None = None
+) -> Result:
     path = path.resolve()
-    module = load_module(path, overrides or {})
+    try:
+        module = load_module(path, overrides or {})
+    except Exception as exc:
+        raise BuildError(_short_traceback(exc, path)) from None
     name = path.stem
-    out_dir = printer.ROOT / "out" / name
+    from .library import output
+
+    out_dir = destination or output(path)
     out_dir.mkdir(parents=True, exist_ok=True)
     result = Result(name, out_dir, params_of(module))
+    (out_dir / "pending.json").unlink(missing_ok=True)
+    (out_dir / (name + ".gcode.3mf")).unlink(missing_ok=True)
 
     try:
         made = module.make()
     except Exception as exc:  # noqa: BLE001
         raise BuildError("make() failed:\n" + _short_traceback(exc, path)) from None
     raw = as_parts(made, name)
+    if not raw:
+        raise BuildError("make() returned no parts")
     multiple = len(raw) > 1
 
     items, cursor = [], 0.0
     for i, (part_name, part) in enumerate(raw.items()):
+        if not isinstance(part_name, str) or any(ch in part_name for ch in "/\\"):
+            raise BuildError("Give each piece a simple name.")
+        if not part.solids():
+            raise BuildError(f"{part_name} needs a solid.")
         placed = on_plate(part)
         mesh = Mesh.of(placed)
         check = checks.check_part(part_name, placed, mesh)
@@ -125,16 +151,21 @@ def build(path: Path, overrides: dict[str, str] | None = None, images: bool = Tr
         shift = cursor - mesh.verts[:, 0].min() if len(mesh.verts) else 0
         cursor += check.size[0] + 10
         mesh.verts = mesh.verts + [shift, 0, 0]
-        items.append(Item(mesh, PALETTE[i % len(PALETTE)], {OVERHANG: check.overhang_mask, THIN: check.thin_mask}))
+        items.append(
+            Item(mesh, PALETTE[i % len(PALETTE)], {OVERHANG: check.overhang_mask, THIN: check.thin_mask})
+        )
 
     if images:
-        sizes = "   ".join(f"{n} {c.size[0]:.1f} x {c.size[1]:.1f} x {c.size[2]:.1f} mm" for n, c in result.parts.items())
+        sizes = "   ".join(
+            f"{n} {c.size[0]:.1f} x {c.size[1]:.1f} x {c.size[2]:.1f} mm" for n, c in result.parts.items()
+        )
         legend = (
             f"As printed on {printer.name}, 10 mm grid.   Red: overhang > {printer.max_overhang_deg:g}°.   "
             f"Orange: wall < {printer.min_wall:g} mm."
         )
         result.images.append(render(items, out_dir / "views.png", f"{name}:   {sizes}", legend))
 
+    asm_items = []
     assemble = getattr(module, "assemble", None)
     if callable(assemble):
         try:
@@ -142,15 +173,51 @@ def build(path: Path, overrides: dict[str, str] | None = None, images: bool = Tr
         except Exception as exc:  # noqa: BLE001
             raise BuildError("assemble() failed:\n" + _short_traceback(exc, path)) from None
         result.assembled = True
-        result.clashes = checks.interference(assembled)
+        if set(assembled) != set(raw):
+            raise BuildError("assemble() must return all original piece names.")
+        try:
+            result.clashes = checks.interference(assembled)
+        except ValueError as exc:
+            raise BuildError(str(exc)) from None
         for a, b, vol in result.clashes:
             result.warnings.append(f"assembled, {a} and {b} overlap by {vol:.2f} mm³: they will not fit")
         if images:
-            asm_items = [Item(Mesh.of(p), PALETTE[i % len(PALETTE)]) for i, p in enumerate(assembled.values())]
+            asm_items = [
+                Item(Mesh.of(p), PALETTE[i % len(PALETTE)]) for i, p in enumerate(assembled.values())
+            ]
             result.images.append(
-                render(asm_items, out_dir / "assembly.png", f"{name}: assembled", "How the parts go together.", grid=False)
+                render(
+                    asm_items,
+                    out_dir / "assembly.png",
+                    f"{name}: assembled",
+                    "How the parts go together.",
+                    grid=False,
+                )
             )
 
+    if images:
+        from .preview import write
+
+        write(result, items, asm_items)
+    if not overrides:
+        from .library import snapshot
+
+        snapshot(path, result)
+    # Only clear obsolete generated exports named in the last report.
+    old = out_dir / "report.json"
+    if old.exists() and images:
+        try:
+            previous = json.loads(old.read_text())
+            for rel in previous.get("files", []) + previous.get("images", []):
+                f = printer.ROOT / rel
+                if (
+                    f.parent == out_dir
+                    and f not in result.files + result.images
+                    and f.suffix in {".stl", ".step", ".png"}
+                ):
+                    f.unlink(missing_ok=True)
+        except (ValueError, TypeError, AttributeError):
+            pass
     _write_report(result)
     return result
 
@@ -197,5 +264,6 @@ def summary(result: Result) -> str:
     lines += [f"    - {w}" for w in warnings]
     lines.append("  print files: " + ", ".join(rel(f) for f in result.files if f.suffix == ".stl"))
     if result.images:
+        lines.append("  rotate: " + rel(result.out_dir / "preview.html"))
         lines.append("  images: " + ", ".join(rel(f) for f in result.images))
     return "\n".join(lines)

@@ -9,12 +9,14 @@ the slicer with them.
 from __future__ import annotations
 
 import difflib
+import math
 import json
 import os
 import platform
 import shutil
 import subprocess
 import zipfile
+from xml.etree import ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -32,9 +34,9 @@ class SlicerError(Exception):
 
 @dataclass
 class Studio:
-    command: list[str]      # how to run it, e.g. ["/Applications/BambuStudio.app/Contents/MacOS/BambuStudio"]
+    command: list[str]  # how to run it, e.g. ["/Applications/BambuStudio.app/Contents/MacOS/BambuStudio"]
     resources: Path | None  # the install's resources folder (bundled profiles and certificates)
-    data_dir: Path | None   # the user's settings folder (updated profiles and saved presets)
+    data_dir: Path | None  # the user's settings folder (updated profiles and saved presets)
 
     @property
     def ca_file(self) -> Path | None:
@@ -59,7 +61,14 @@ def find_studio() -> Studio:
         for apps in (Path("/Applications"), Path.home() / "Applications"):
             candidates.append(apps / "BambuStudio.app" / "Contents" / "MacOS" / "BambuStudio")
     elif system == "Windows":
-        for base in filter(None, (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"), os.environ.get("LOCALAPPDATA"))):
+        for base in filter(
+            None,
+            (
+                os.environ.get("ProgramFiles"),
+                os.environ.get("ProgramFiles(x86)"),
+                os.environ.get("LOCALAPPDATA"),
+            ),
+        ):
             for folder in ("Bambu Studio", "BambuStudio", r"Programs\Bambu Studio"):
                 candidates.append(Path(base) / folder / "bambu-studio.exe")
 
@@ -83,8 +92,12 @@ def find_studio() -> Studio:
 
 
 def _resources_for(exe: Path) -> Path | None:
-    for folder in (exe.parent.parent / "Resources", exe.parent / "resources", exe.parent.parent / "resources",
-                   exe.parent.parent / "share" / "BambuStudio"):
+    for folder in (
+        exe.parent.parent / "Resources",
+        exe.parent / "resources",
+        exe.parent.parent / "resources",
+        exe.parent.parent / "share" / "BambuStudio",
+    ):
         if (folder / "profiles").is_dir():
             return folder
     return None
@@ -107,7 +120,11 @@ def _data_dir(flatpak: bool) -> Path | None:
 # ---------------------------------------------------------------- presets
 
 KINDS = ("machine", "process", "filament")
-_ID_KEY = {"machine": "printer_settings_id", "process": "print_settings_id", "filament": "filament_settings_id"}
+_ID_KEY = {
+    "machine": "printer_settings_id",
+    "process": "print_settings_id",
+    "filament": "filament_settings_id",
+}
 
 
 class Presets:
@@ -120,7 +137,9 @@ class Presets:
         if studio.resources:
             roots.append(studio.resources / "profiles")
         if studio.data_dir:
-            roots.append(studio.data_dir / "system")  # profile updates downloaded by the app: newer, so loaded last
+            roots.append(
+                studio.data_dir / "system"
+            )  # profile updates downloaded by the app: newer, so loaded last
         if printer.slicer.get("profiles_dir"):
             roots.append(Path(printer.slicer["profiles_dir"]).expanduser())
         vendor = printer.slicer.get("vendor", "BBL")  # other vendors reuse base preset names, so load one
@@ -149,8 +168,11 @@ class Presets:
 
     def names(self, kind: str, contains: str = "") -> list[str]:
         """Presets someone can pick (not internal base presets)."""
-        found = {n for (k, n), d in {**self.system, **self.user}.items()
-                 if k == kind and d.get("instantiation", "true") != "false" and contains.lower() in n.lower()}
+        found = {
+            n
+            for (k, n), d in {**self.system, **self.user}.items()
+            if k == kind and d.get("instantiation", "true") != "false" and contains.lower() in n.lower()
+        }
         return sorted(found)
 
     def resolve(self, kind: str, name: str) -> dict:
@@ -158,7 +180,15 @@ class Presets:
         is_user = (kind, name) in self.user
         merged = self._merge(kind, name, set())
         system_name = name if not is_user else self._system_ancestor(kind, name)
-        for key in ("inherits", "include", "instantiation", "setting_id", "base_id", "user_id", "updated_time"):
+        for key in (
+            "inherits",
+            "include",
+            "instantiation",
+            "setting_id",
+            "base_id",
+            "user_id",
+            "updated_time",
+        ):
             merged.pop(key, None)
         merged["name"] = name
         merged["from"] = "User"
@@ -210,28 +240,57 @@ class SliceResult:
     supports: bool
     presets: dict[str, str]
     warnings: list[str] = field(default_factory=list)
+    details: list[dict] = field(default_factory=list)
 
     def summary(self) -> str:
-        h, m = divmod(round(self.print_minutes), 60)
+        h, m = divmod(math.ceil(self.print_minutes), 60)
         time = f"{h} h {m} min" if h else f"{m} min"
         lines = [
             f"sliced: {self.path.relative_to(printer.ROOT)}",
-            f"  {time}, {self.filament_g:.0f} g of filament, {self.plates} plate{'s' if self.plates != 1 else ''}"
+            f"  {time}, {math.ceil(self.filament_g)} g of filament, {self.plates} plate{'s' if self.plates != 1 else ''}"
             + (", uses supports" if self.supports else ""),
             "  presets: " + " | ".join(self.presets[k] for k in ("machine", "process", "filament")),
             f"  bed: {self.presets['bed_type']}",
         ]
+        if len(self.details) > 1:
+            for plate in self.details:
+                lines.append(
+                    f"  plate {plate['index']}: {plate['objects']}, {plate['minutes']:.0f} min, {plate['grams']:.1f} g"
+                )
         lines += [f"  WARNING: {w}" for w in self.warnings]
         return "\n".join(lines)
 
 
 def slice_files(stls: list[Path], out_dir: Path, name: str) -> SliceResult:
-    studio = find_studio()
-    presets = Presets(studio)
+    orca = printer.engine == "orca"
+    if printer.profile_id == "custom" and not printer.slicer.get("machine"):
+        raise SlicerError("Open the exported STL in your printer's slicer.")
+    if orca:
+        exe = (
+            printer.slicer.get("orca_path")
+            or shutil.which("orca-slicer")
+            or shutil.which("OrcaSlicer")
+            or (
+                "/Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer"
+                if platform.system() == "Darwin"
+                else str(Path(os.getenv("ProgramFiles", "")) / "OrcaSlicer/orca-slicer.exe")
+            )
+        )
+        if not Path(exe).is_file():
+            raise SlicerError("Install OrcaSlicer or set slicer.orca_path.")
+        studio = Studio([exe], None, None)
+    else:
+        studio = find_studio()
+    files_override = printer.LOCAL.get("orca", {}) if orca else {}
+    presets = None if files_override else Presets(find_studio() if orca else studio)
     chosen = {k: printer.slicer.get(k) for k in KINDS}
+    if files_override:
+        chosen = {k: files_override.get(k) for k in KINDS}
     missing = [k for k, v in chosen.items() if not v]
     if missing:
-        raise SlicerError(f"No {', '.join(missing)} preset set. Add it under [slicer] in local.toml or the printer profile.")
+        raise SlicerError(
+            f"No {', '.join(missing)} preset set. Add it under [slicer] in local.toml or the printer profile."
+        )
 
     out_dir = out_dir.resolve()
     work = out_dir / "slice"
@@ -241,53 +300,125 @@ def slice_files(stls: list[Path], out_dir: Path, name: str) -> SliceResult:
     files = {}
     for kind in KINDS:
         files[kind] = work / f"{kind}.json"
-        files[kind].write_text(json.dumps(presets.resolve(kind, chosen[kind]), indent=1))
+        if files_override:
+            data = json.loads(Path(chosen[kind]).expanduser().read_text(encoding="utf8"))
+            if data.get("inherits"):
+                raise SlicerError("Orca needs complete JSON presets without inheritance.")
+        else:
+            data = presets.resolve(kind, chosen[kind])
+        if orca:
+            data.pop("inherits", None)
+        if kind == "filament" and data.get("filament_type") != [printer.material]:
+            raise SlicerError(f"Filament preset doesn't match {printer.material}. Select the correct preset.")
+        if kind == "machine" and printer.profile_id in {"bambu-a1", "bambu-a1-mini"}:
+            if data.get("printer_model") != printer.name or list(map(float, data["nozzle_diameter"])) != [
+                printer.nozzle
+            ]:
+                raise SlicerError("Machine preset does not match your printer or nozzle.")
+        files[kind].write_text(json.dumps(data, indent=1))
     machine = json.loads(files["machine"].read_text())
     bed_type = printer.slicer.get("bed_type") or machine.get("default_bed_type") or "Textured PEI Plate"
 
     target = f"{name}.gcode.3mf"
     cmd = [
         *studio.command,
-        "--debug", "1",
-        "--curr-bed-type", bed_type,
-        "--arrange", "1",                # lay the parts out on the plate; their orientation is kept
-        "--load-settings", f"{files['machine']};{files['process']}",
-        "--load-filaments", str(files["filament"]),
-        "--slice", "0",
-        "--outputdir", str(work),        # --export-3mf is a file name inside --outputdir
-        "--export-3mf", target,
+        "--debug",
+        "1",
+        "--curr-bed-type",
+        bed_type,
+        "--arrange",
+        "1",  # lay the parts out on the plate; their orientation is kept
+        "--load-settings",
+        f"{files['machine']};{files['process']}",
+        "--load-filaments",
+        str(files["filament"]),
+        "--slice",
+        "0",
+        "--outputdir",
+        str(work),  # --export-3mf is a file name inside --outputdir
+        "--export-3mf",
+        target,
         *[str(p.resolve()) for p in stls],
     ]
-    run = subprocess.run(cmd, capture_output=True, text=True, timeout=900, cwd=work)  # it writes result.json to the cwd
+    run = subprocess.run(
+        cmd, capture_output=True, text=True, timeout=900, cwd=work
+    )  # it writes result.json to the cwd
     (work / "slicer.log").write_text(run.stdout + run.stderr)
 
     result_file = work / "result.json"
     report = json.loads(result_file.read_text()) if result_file.is_file() else {}
-    if report.get("return_code", run.returncode) != 0 or not (work / target).is_file():
+    if run.returncode or report.get("return_code", run.returncode) != 0 or not (work / target).is_file():
         message = report.get("error_string") or f"exit code {run.returncode}"
-        raise SlicerError(f"Bambu Studio couldn't slice it: {message} (log: {(work / 'slicer.log').relative_to(printer.ROOT)})")
+        raise SlicerError(
+            f"Bambu Studio couldn't slice it: {message} (log: {(work / 'slicer.log').relative_to(printer.ROOT)})"
+        )
 
     final = out_dir / target
-    shutil.move(str(work / target), final)
+    (work / target).replace(final)
     for leftover in work.glob("plate_*.gcode"):
         leftover.unlink()
 
     plates = report.get("sliced_plates", [])
-    minutes = sum(p.get("total_predication", 0) for p in plates) / 60
-    grams = sum(f.get("total_used_g", 0) for p in plates for f in p.get("filaments", []))
     warnings = [p["warning_message"] for p in plates if p.get("warning_message")]
-    supports, outside = _plate_flags(final)
-    if outside:
-        warnings.append("part of the model is outside the printable area")
-    if len(plates) > 1:
-        warnings.append(f"the parts need {len(plates)} plates; `cad print` sends plate 1 only")
-    return SliceResult(final, max(1, len(plates)), minutes, grams, supports, {**chosen, "bed_type": bed_type}, warnings)
+    details = inspect_plates(final, bed_type, warnings, orca)
+    if not orca and len(details) != len(plates):
+        raise SlicerError("Incomplete plate report. Open the file in Bambu Studio.")
+    return SliceResult(
+        final,
+        len(details),
+        sum(p["minutes"] for p in details),
+        sum(p["grams"] for p in details),
+        any(p["supports"] for p in details),
+        {**chosen, "bed_type": bed_type},
+        warnings,
+        details,
+    )
 
 
-def _plate_flags(path: Path) -> tuple[bool, bool]:
-    """(supports used, anything outside the plate), from the sliced file's metadata."""
+def inspect_plates(path, bed, warnings, orca=False):
+    details = []
     try:
-        info = zipfile.ZipFile(path).read("Metadata/slice_info.config").decode()
-    except (KeyError, zipfile.BadZipFile):
-        return False, False
-    return '"support_used" value="true"' in info, '"outside" value="true"' in info
+        with zipfile.ZipFile(path) as archive:
+            root = ET.fromstring(archive.read("Metadata/slice_info.config"))
+            settings = json.loads(archive.read("Metadata/project_settings.config"))
+            if settings.get("curr_bed_type") != bed:
+                warnings.append("Sliced plate surface differs from the selected plate.")
+            if not orca and settings.get("printer_model") != printer.name:
+                warnings.append("Sliced printer differs from your printer.")
+            for plate in root.findall("plate"):
+                meta = {m.get("key"): m.get("value") for m in plate.findall("metadata")}
+                index = int(meta["index"])
+                if (
+                    index != len(details) + 1
+                    or not archive.getinfo(f"Metadata/plate_{index}.gcode").file_size
+                ):
+                    raise ValueError
+                if meta.get("outside") != "false" or any(
+                    o.get("skipped") == "true" for o in plate.findall("object")
+                ):
+                    warnings.append("A piece was skipped or is outside the build plate.")
+                if [f.get("type") for f in plate.findall("filament")] != [printer.material]:
+                    warnings.append("Sliced material differs from the selected material.")
+                for w in plate.findall("warning"):
+                    if w.get("msg") != "not_support_traditional_timelapse" or printer.connection.get(
+                        "timelapse"
+                    ):
+                        warnings.append(w.get("msg") or "Unknown slicer warning")
+                objects = ", ".join(o.get("name", "") for o in plate.findall("object"))
+                minutes, grams = float(meta["prediction"]) / 60, float(meta["weight"])
+                if not objects or not (0 < minutes < 1e6 and 0 < grams < 1e6):
+                    raise ValueError
+                details.append(
+                    dict(
+                        index=index,
+                        minutes=minutes,
+                        grams=grams,
+                        objects=objects,
+                        supports=meta["support_used"] == "true",
+                    )
+                )
+            if not details:
+                raise ValueError
+    except (ValueError, KeyError, ET.ParseError, zipfile.BadZipFile) as exc:
+        raise SlicerError("Incomplete slice. Inspect it manually before printing.") from exc
+    return details

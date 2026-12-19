@@ -9,14 +9,14 @@ from build123d import *
 
 from cadkit import fit
 
-WIDTH = 70.0       # outside, X
-DEPTH = 50.0       # outside, Y
-HEIGHT = 35.0      # outside, base only
-WALL = 2.0         # side walls
-FLOOR = 1.6        # bottom and lid top thickness
-CORNER = 5.0       # outside corner radius (seen from above)
-LIP_H = 6.0        # how deep the lid lip goes into the box
-LIP_FIT = "snug"   # fit of the lip inside the opening
+WIDTH = 70.0  # outside, X
+DEPTH = 50.0  # outside, Y
+HEIGHT = 35.0  # outside, base only
+WALL = 2.0  # side walls
+FLOOR = 1.6  # bottom and lid top thickness
+CORNER = 5.0  # outside corner radius (seen from above)
+LIP_H = 6.0  # how deep the lid lip goes into the box
+LIP_FIT = "snug"  # fit of the lip inside the opening
 
 
 def rounded_block(w, d, h, r):

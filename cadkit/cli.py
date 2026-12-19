@@ -39,8 +39,14 @@ def main(argv: list[str] | None = None) -> int:
 
     def build_options(p):
         p.add_argument("part", type=Path, help="path to a part file, e.g. parts/hook.py")
-        p.add_argument("--set", dest="overrides", action="append", default=[], metavar="NAME=VALUE",
-                       help="override a parameter for this run only (repeatable)")
+        p.add_argument(
+            "--set",
+            dest="overrides",
+            action="append",
+            default=[],
+            metavar="NAME=VALUE",
+            help="override a parameter for this run only (repeatable)",
+        )
         p.add_argument("--printer", help="printer profile in printers/ (default: local.toml, then cad.toml)")
         p.add_argument("--material", help="filament (default: local.toml, then cad.toml)")
 
@@ -54,13 +60,38 @@ def main(argv: list[str] | None = None) -> int:
 
     pr = sub.add_parser("print", help="build, slice and send a part to the printer (needs --yes to start)")
     build_options(pr)
-    pr.add_argument("--yes", action="store_true", help="start the print; only after the user has said yes to it")
+    pr.add_argument("--plate", type=int, metavar="N")
+    pr.add_argument("--yes", metavar="TICKET", help="start the print; only after the user has said yes to it")
 
     sub.add_parser("status", help="show what the printer is doing")
-    sub.add_parser("setup-printer", help="enter the printer's network details into local.toml (interactive)")
+    sub.add_parser("setup-printer", help="private printer setup").add_argument(
+        "--terminal", action="store_true"
+    )
+    d = sub.add_parser("doctor", help="check design and slicing, optionally printer status")
+    d.add_argument("--online", action="store_true", help="also check the configured printer")
+    cfg = sub.add_parser("configure", help="save personal preferences")
+    group = cfg.add_mutually_exclusive_group()
+    group.add_argument("--profile")
+    group.add_argument("--volume", nargs=3, type=float, metavar=("X", "Y", "Z"))
+    cfg.add_argument("--material")
+    cfg.add_argument("--preset", help="filament preset for this material")
+    cfg.add_argument("--bed", help="exact build plate name")
+    cfg.add_argument("--process", help="exact process preset")
+    cfg.add_argument("--engine", choices=["bambu", "orca"])
+    cfg.add_argument("--ams", type=int, choices=range(5), help="0 external spool, 1-4 AMS slot")
+    cal = sub.add_parser("calibrate", help="save fit corrections for this profile, nozzle and material")
+    for k in ("press", "snug", "sliding", "loose", "compensation"):
+        cal.add_argument("--" + k, type=float)
+    live = sub.add_parser("live", help="show each successful build in a browser")
+    live.add_argument("name")
+    live.add_argument("--no-open", action="store_true")
+    h = sub.add_parser("history", help="show design revisions and feedback")
+    h.add_argument("name")
+    h.add_argument("--note")
 
     n = sub.add_parser("new", help="start a new part file from the template")
     n.add_argument("name", help="file name, e.g. phone_stand")
+    n.add_argument("--example", help="start with a built-in example by name")
     n.add_argument("--request", default="", help="the user's request, in their words")
 
     sub.add_parser("list", help="list part files")
@@ -73,13 +104,28 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if getattr(args, "printer", None):
         os.environ["CAD_PRINTER"] = args.printer
-    if getattr(args, "material", None):
+    if args.command != "configure" and getattr(args, "material", None):
         os.environ["CAD_MATERIAL"] = args.material
 
     try:
-        return {"build": cmd_build, "new": cmd_new, "list": cmd_list, "printer": cmd_printer,
-                "check-env": cmd_check_env, "slice": cmd_slice, "print": cmd_print, "status": cmd_status,
-                "setup-printer": cmd_setup_printer}[args.command](args)
+        from . import setup, library, live
+
+        return {
+            "live": live.serve,
+            "configure": setup.configure,
+            "calibrate": setup.calibrate,
+            "history": library.history,
+            "doctor": cmd_doctor,
+            "build": cmd_build,
+            "new": cmd_new,
+            "list": cmd_list,
+            "printer": cmd_printer,
+            "check-env": cmd_check_env,
+            "slice": cmd_slice,
+            "print": cmd_print,
+            "status": cmd_status,
+            "setup-printer": setup.setup,
+        }[args.command](args)
     except FileNotFoundError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -87,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
         from .bambu_lan import PrinterError
         from .slicer import SlicerError
 
-        if isinstance(exc, (SlicerError, PrinterError)):
+        if isinstance(exc, (SlicerError, PrinterError, ValueError, OSError, subprocess.TimeoutExpired)):
             print(f"error: {exc}", file=sys.stderr)
             return 1
         raise
@@ -96,24 +142,35 @@ def main(argv: list[str] | None = None) -> int:
 def _build(args, images: bool = True):
     """Run a build for any command. Returns (result, exit code); result is None on failure."""
     from . import printer
-    from .build import BuildError, build, summary
+    from .build import build, summary
 
     path = args.part if args.part.is_absolute() else Path.cwd() / args.part
     if not path.is_file() and (printer.ROOT / args.part).is_file():
         path = printer.ROOT / args.part
     if not path.is_file():
         print(f"error: no part file {args.part}", file=sys.stderr)
-        return 2
+        return None, 2
     overrides = {}
     for item in args.overrides:
         key, sep, value = item.partition("=")
         if not sep:
             print(f"error: --set needs NAME=VALUE, got '{item}'", file=sys.stderr)
-            return 2
+            return None, 2
         overrides[key.strip()] = value.strip()
+    from .library import output
+
+    target = output(path.resolve())
+
+    def update(message):
+        if target.name == "files" and images:
+            (target.parent / ".status").write_text(message)
+
+    update("Building…")
     try:
         result = build(path, overrides, images=images)
-    except BuildError as exc:
+        update("Updated" if result.ok else "Updated · Check warnings")
+    except Exception as exc:
+        update("Build failed · Showing last successful preview")
         print(f"BUILD FAILED: {exc}", file=sys.stderr)
         return None, 1
     print(summary(result))
@@ -145,110 +202,63 @@ def cmd_slice(args) -> int:
     return _slice(args)[1]
 
 
-def cmd_print(args) -> int:
-    from . import bambu_lan, printer
+def cmd_print(args):
+    from .jobs import print_job
+
+    return print_job(args, _slice)
+
+
+def cmd_status(args):
+    from . import bambu_lan as lan
     from .slicer import find_studio
 
-    conn = bambu_lan.Connection.from_config(find_studio().ca_file)  # fail before slicing if not set up
-    sliced, code = _slice(args)
-    if sliced is None:
-        return code
-    state = bambu_lan.status(conn)
-    print(f"printer {conn.ip}: {bambu_lan.describe(state)}")
-    if state.get("gcode_state") in bambu_lan.BUSY_STATES:
-        print("error: the printer is busy, so nothing was sent.", file=sys.stderr)
-        return 1
-    if sliced.plates > 1:
-        print("note: only plate 1 will print.")
-    if not args.yes:
-        print(
-            "\nREADY, NOT SENT. Before starting, confirm with the user:\n"
-            f"  - the {sliced.presets['bed_type']} is on the printer and clear\n"
-            f"  - {printer.material} filament is loaded ({sliced.filament_g:.0f} g needed)\n"
-            "  - someone can check the first layer\n"
-            "Then run the same command with --yes."
-        )
-        return 4
-    name = re.sub(r"[^A-Za-z0-9_.-]+", "_", sliced.path.name)
-    remote = bambu_lan.upload(conn, sliced.path, name)
-    print(f"uploaded to the printer: {remote}")
-    state = bambu_lan.start(conn, remote, sliced.path.name.removesuffix(".gcode.3mf"))
-    print(f"STARTED: {bambu_lan.describe(state)}")
+    conn = lan.Connection.from_config(find_studio().ca_file)
+    state = lan.status(conn)
+    if not state.get("gcode_state"):
+        raise ValueError("No printer status. Check the printer screen.")
+    print(lan.describe(state))
     return 0
 
 
-def cmd_status(args) -> int:
-    from . import bambu_lan
-    from .slicer import SlicerError, find_studio
-
-    try:
-        ca = find_studio().ca_file
-    except SlicerError:
-        ca = None
-    conn = bambu_lan.Connection.from_config(ca)
-    print(f"printer {conn.ip} ({conn.serial}): {bambu_lan.describe(bambu_lan.status(conn))}")
-    if ca is None:
-        print("note: Bambu Studio not found, so the printer's certificate wasn't verified.")
-    return 0
-
-
-def cmd_setup_printer(args) -> int:
-    import getpass
-
+def cmd_doctor(args):
     from . import printer
-
-    if not sys.stdin.isatty():
-        print("setup-printer asks for the printer's access code, so the user runs it in a terminal:\n"
-              "  uv run cad setup-printer", file=sys.stderr)
-        return 2
-    path = printer.LOCAL_PATH
-    if not path.exists():
-        path.write_text((printer.ROOT / "local.example.toml").read_text())
-        print(f"created {path.name}")
-    current = printer.connection
-    print("On the printer's screen, turn on LAN Only mode and Developer Mode (Settings > Network).\n"
-          "The IP address and access code are shown there; the serial number is under Settings > Device.\n"
-          "Press Enter to keep a current value.\n")
-    ip = input(f"IP address [{current.get('ip', '')}]: ").strip() or current.get("ip", "")
-    serial = input(f"Serial number [{current.get('serial', '')}]: ").strip().upper() or current.get("serial", "")
-    code = getpass.getpass("Access code (hidden" + (", Enter keeps the saved one" if current.get("access_code") else "") + "): ").strip()
-    code = code or current.get("access_code", "")
-    path.write_text(_set_toml_keys(path.read_text(), "printer", {"ip": ip, "serial": serial, "access_code": code}))
-    print(f"saved to {path.name}. Testing the connection...")
-    from . import bambu_lan
     from .slicer import SlicerError, find_studio
+    from .build import build
+    from .slicer import slice_files
+    import tempfile
 
-    try:
-        ca = find_studio().ca_file
-    except SlicerError:
-        ca = None
-    conn = bambu_lan.Connection(ip, serial, code, ca)
-    try:
-        print(f"OK: {bambu_lan.describe(bambu_lan.status(conn))}")
-    except bambu_lan.PrinterError as exc:
-        print(f"Not connected yet: {exc}")
-        return 1
+    cmd_check_env(args)
+    with tempfile.TemporaryDirectory(dir=printer.ROOT / "out") as scratch:
+        path = Path(scratch) / "sample.py"
+        path.write_text(TEMPLATE.format(title="Test", request="Fit test"))
+        part = build(path, images=False, destination=Path(scratch))
+        if not part.ok:
+            raise ValueError("Test block doesn't fit. Check printer dimensions.")
+        print("CAD export OK")
+        try:
+            result = slice_files([f for f in part.files if f.suffix == ".stl"], Path(scratch), "doctor")
+            print("Slice test:", result.plates, "plate(s)", *result.warnings)
+            if result.warnings:
+                return 3
+        except SlicerError as exc:
+            print("Design ready. Slicing unavailable.", exc)
+            return 3
+    if printer.engine == "bambu":
+        if not find_studio().ca_file:
+            print("Slicing ready. Direct printing needs Bambu Studio printer certificates.")
+            return 3
+        print("Printer certificates found.")
+    if not printer.LOCAL:
+        print("First use: confirm these printer defaults before printing.")
+    if args.online:
+        return cmd_status(args)
+    print(
+        "Printer not contacted.",
+        "Connection configured."
+        if printer.connection.get("serial")
+        else "Optional direct printing needs setup-printer.",
+    )
     return 0
-
-
-def _set_toml_keys(text: str, section: str, values: dict[str, str]) -> str:
-    """Set string keys inside one [section] of a TOML file, keeping everything else as written."""
-    lines = text.splitlines()
-    start = next((i for i, line in enumerate(lines) if line.strip() == f"[{section}]"), None)
-    if start is None:
-        lines += ["", f"[{section}]"]
-        start = len(lines) - 1
-    end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
-    for key, value in values.items():
-        quoted = '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
-        for i in range(start + 1, end):
-            if re.match(rf"\s*#?\s*{key}\s*=", lines[i]):
-                lines[i] = f"{key} = {quoted}"
-                break
-        else:
-            lines.insert(start + 1, f"{key} = {quoted}")
-            end += 1
-    return "\n".join(lines) + "\n"
 
 
 def open_in_slicer(files: list[Path], slicer: str | None) -> None:
@@ -268,12 +278,22 @@ def cmd_new(args) -> int:
     from . import printer
 
     stem = re.sub(r"[^a-z0-9_]+", "_", args.name.lower().removesuffix(".py")).strip("_")
-    target = printer.ROOT / "parts" / f"{stem}.py"
+    from .library import directory
+
+    target = directory(stem) / f"{stem}.py"
+    target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():
         print(f"error: {target.relative_to(printer.ROOT)} already exists", file=sys.stderr)
         return 2
     title = stem.replace("_", " ").capitalize() + "."
-    target.write_text(TEMPLATE.format(title=title, request=args.request or "(describe the part here)"))
+    request = args.request.replace(chr(92), "/").replace(chr(34), "'")
+    source = TEMPLATE.format(title=title, request=request or "(describe the part here)")
+    if args.example:
+        examples = {p.stem: p for p in (printer.ROOT / "parts/examples").glob("*.py")}
+        if args.example not in examples:
+            raise ValueError("Choose an example from cad list.")
+        source = examples[args.example].read_text(encoding="utf8")
+    target.write_text(source, encoding="utf8")
     print(target.relative_to(printer.ROOT))
     return 0
 
@@ -281,7 +301,9 @@ def cmd_new(args) -> int:
 def cmd_list(args) -> int:
     from . import printer
 
-    for f in sorted((printer.ROOT / "parts").rglob("*.py")):
+    files = list((printer.ROOT / "parts").rglob("*.py"))
+    files.extend((printer.ROOT / "designs").glob("*/*.py"))
+    for f in sorted(files):
         if f.name.startswith("_"):
             continue
         doc = f.read_text().split('"""')
@@ -305,10 +327,14 @@ def cmd_check_env(args) -> int:
     from .mesh import Mesh
     from .render import Item, render
 
-    print(f"python {platform.python_version()}, build123d {bd.__version__}, VTK {vtk.vtkVersion.GetVTKVersion()}")
+    print(
+        f"python {platform.python_version()}, build123d {bd.__version__}, VTK {vtk.vtkVersion.GetVTKVersion()}"
+    )
     print(printer.summary())
     test = bd.Box(20, 20, 10) - bd.Cylinder(5, 10)
-    out = render([Item(Mesh.of(test), (0.42, 0.62, 0.86))], printer.ROOT / "out" / "_check" / "views.png", "check-env")
+    out = render(
+        [Item(Mesh.of(test), (0.42, 0.62, 0.86))], printer.ROOT / "out" / "_check" / "views.png", "check-env"
+    )
     print(f"rendering OK: {out.relative_to(printer.ROOT)}")
     return 0
 

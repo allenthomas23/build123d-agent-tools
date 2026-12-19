@@ -101,8 +101,19 @@ def check_part(name: str, part, mesh: Mesh) -> PartCheck:
 
     grams = volume_cm3 * printer.density
     return PartCheck(
-        name, size, volume_cm3, grams, valid, solids, fits,
-        overhang_mm2, thin_mm2, thinnest, overhang, thin, warnings,
+        name,
+        size,
+        volume_cm3,
+        grams,
+        valid,
+        solids,
+        fits,
+        overhang_mm2,
+        thin_mm2,
+        thinnest,
+        overhang,
+        thin,
+        warnings,
     )
 
 
@@ -180,11 +191,12 @@ def interference(parts: dict) -> list[tuple[str, str, float]]:
     names = list(parts)
     clashes = []
     for i, a in enumerate(names):
-        for b in names[i + 1:]:
+        for b in names[i + 1 :]:
             try:
-                overlap = (parts[a] & parts[b]).volume
-            except Exception:  # noqa: BLE001 - an empty or failed boolean means no overlap
-                overlap = 0.0
+                intersection = parts[a] & parts[b]
+                overlap = 0.0 if intersection is None else intersection.volume
+            except Exception as exc:
+                raise ValueError(f"Could not check the fit of {a} and {b}.") from exc
             if overlap > 1e-3:
                 clashes.append((a, b, overlap))
     return clashes

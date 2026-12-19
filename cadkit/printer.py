@@ -37,8 +37,10 @@ CONFIG: dict = tomllib.loads((ROOT / "cad.toml").read_text())
 LOCAL_PATH = ROOT / "local.toml"
 LOCAL: dict = tomllib.loads(LOCAL_PATH.read_text()) if LOCAL_PATH.is_file() else {}
 
+if "printer" in LOCAL:
+    LOCAL["printer"].pop("access_code", None)
 profile_id: str = os.environ.get("CAD_PRINTER") or LOCAL.get("profile") or CONFIG["printer"]
-_profile_path = ROOT / "printers" / f"{profile_id}.toml"
+_profile_path = ROOT / "printers" / ("bambu-a1-mini.toml" if profile_id == "custom" else f"{profile_id}.toml")
 if not _profile_path.is_file():
     available = ", ".join(sorted(p.stem for p in (ROOT / "printers").glob("*.toml")))
     raise FileNotFoundError(f"No printer profile '{profile_id}'. Available: {available}")
@@ -49,6 +51,12 @@ notes: str = PROFILE.get("notes", "")
 
 _bv = PROFILE["build_volume"]
 build_volume: tuple[float, float, float] = (_bv["x"], _bv["y"], _bv["z"])
+if profile_id == "custom":
+    name = "Custom FDM printer"
+    build_volume = tuple(LOCAL["volume"])
+    notes = "Generic 0.4 mm nozzle defaults. Check your slicer before printing."
+    PROFILE.pop("slicer", None)
+    PROFILE.pop("lan", None)
 margin: float = _bv.get("margin", 0)
 
 nozzle: float = PROFILE["nozzle"]["diameter"]
@@ -68,12 +76,24 @@ clearance: dict[str, float] = dict(PROFILE["clearance"])
 hole_compensation: float = PROFILE["holes"]["compensation"]
 
 material: str = os.environ.get("CAD_MATERIAL") or LOCAL.get("material") or CONFIG.get("material", "PLA")
+material = material.upper()
+engine = LOCAL.get("engine", "bambu")
+calibration_path = ROOT / "local/calibration.toml"
+calibration_key = f"{profile_id}-{nozzle:g}-{material}"
+if calibration_path.exists():
+    adjustments = tomllib.loads(calibration_path.read_text()).get(calibration_key, {})
+    clearance.update({k: v for k, v in adjustments.items() if k in clearance})
+    hole_compensation = adjustments.get("compensation", hole_compensation)
 density: float = CONFIG.get("materials", {}).get(material, 1.24)  # g/cm³
 
 # Bambu Studio presets for `cad slice`: the profile's defaults, then local.toml's [slicer].
 _slicer_defaults = {k: v for k, v in PROFILE.get("slicer", {}).items() if k != "filaments"}
-_filaments: dict = {**PROFILE.get("slicer", {}).get("filaments", {}), **LOCAL.get("slicer", {}).get("filaments", {})}
+_filaments: dict = {
+    **PROFILE.get("slicer", {}).get("filaments", {}),
+    **LOCAL.get("slicer", {}).get("filaments", {}),
+}
 slicer: dict = {**_slicer_defaults, **{k: v for k, v in LOCAL.get("slicer", {}).items() if k != "filaments"}}
+_filaments.update(LOCAL.get("filaments_" + profile_id, {}))
 if "filament" not in LOCAL.get("slicer", {}) and material in _filaments:
     slicer["filament"] = _filaments[material]
 

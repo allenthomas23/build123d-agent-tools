@@ -1,22 +1,22 @@
-"""Clearance test: calibrates the fit values in the printer profile.
+"""Clearance test: calibrates the fit values for this printer.
 
 Print it once on a new printer or filament. Push the peg into each hole:
   P (press)    should need firm pressure and hold on its own
   N (snug)     should push in by hand and not fall out
   S (sliding)  should turn and slide freely without wobbling
   L (loose)    should drop in
-If they're all too tight, raise [holes] compensation in the printer profile;
-if a single fit feels wrong, change that value under [clearance].
+If they're all too tight, use cad calibrate --compensation.
+For one fit, use cad calibrate with the fit name.
 """
 
 from build123d import *
 
 from cadkit import fit
 
-PEG_D = 10.0         # nominal peg diameter
-PLATE_T = 4.0        # plate thickness
-SPACING = 16.0       # hole center spacing
-LABEL_DEPTH = 0.6    # engraving depth
+PEG_D = 10.0  # nominal peg diameter
+PLATE_T = 4.0  # plate thickness
+SPACING = 16.0  # hole center spacing
+LABEL_DEPTH = 0.6  # engraving depth
 FITS = ["press", "snug", "sliding", "loose"]
 LABELS = ["P", "N", "S", "L"]
 
@@ -32,8 +32,12 @@ def plate():
         # Each hole has its own fit, so cut them one at a time.
         for i, kind in enumerate(FITS):
             with Locations((hole_x(i), 3, 0)):
-                Cylinder(fit.hole(PEG_D, kind) / 2, PLATE_T, mode=Mode.SUBTRACT,
-                         align=(Align.CENTER, Align.CENTER, Align.MIN))
+                Cylinder(
+                    fit.hole(PEG_D, kind) / 2,
+                    PLATE_T,
+                    mode=Mode.SUBTRACT,
+                    align=(Align.CENTER, Align.CENTER, Align.MIN),
+                )
         with BuildSketch(Plane.XY.offset(PLATE_T)):
             for i, label in enumerate(LABELS):
                 with Locations((hole_x(i), -7.5)):

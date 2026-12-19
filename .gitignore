@@ -5,3 +5,7 @@ out/
 scratch/
 .DS_Store
 local.toml
+local/
+designs/
+local.toml.*
+.ruff_cache/
