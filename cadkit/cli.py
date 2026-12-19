@@ -142,7 +142,6 @@ def main(argv: list[str] | None = None) -> int:
 def _build(args, images: bool = True):
     """Run a build for any command. Returns (result, exit code); result is None on failure."""
     from . import printer
-    from .build import build, summary
 
     path = args.part if args.part.is_absolute() else Path.cwd() / args.part
     if not path.is_file() and (printer.ROOT / args.part).is_file():
@@ -163,10 +162,12 @@ def _build(args, images: bool = True):
 
     def update(message):
         if target.name == "files" and images:
-            (target.parent / ".status").write_text(message)
+            (target.parent / ".status").write_text(message, encoding="utf8")
 
     update("Building…")
     try:
+        from .build import build, summary
+
         result = build(path, overrides, images=images)
         update("Updated" if result.ok else "Updated · Check warnings")
     except Exception as exc:
@@ -193,7 +194,17 @@ def _slice(args):
     if result is None:
         return None, code
     stls = [f for f in result.files if f.suffix == ".stl"]
-    sliced = slice_files(stls, result.out_dir, result.name)
+    def notify(label):
+        if result.out_dir.name == "files":
+            (result.out_dir.parent / ".status").write_text(label, encoding="utf8")
+
+    notify("Slicing…")
+    try:
+        sliced = slice_files(stls, result.out_dir, result.name)
+    except Exception:
+        notify("Slicing failed · Model still available")
+        raise
+    notify("Check print warnings" if code or sliced.warnings else "Sliced")
     print(sliced.summary())
     return sliced, 3 if (code or sliced.warnings) else 0
 

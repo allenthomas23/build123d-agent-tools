@@ -5,7 +5,7 @@ Use `uv run cad` from here. Run commands and fix errors yourself. Speak about th
 - First use: run `doctor` offline. Confirm printer, nozzle, spool and plate. Use `configure --help` for local choices. Default is A1 mini, 0.4 mm, PLA, textured PEI. Other printers can use `configure --volume X Y Z` and manual STL slicing. Offer `new clearance_test --example clearance_test`. Save fit changes with `calibrate`.
 - Use `list`, `history NAME` and `history NAME --note "..."` for past work and feedback. Start with `new NAME --request "..."`. Edit `designs/NAME/NAME.py` in place. Keep personal files out of Git.
 - Read a similar file in `parts/examples/`. Use mm, uppercase dimensions and `cadkit.fit`. Orient for strength and minimal supports. Return solids in print orientation from `make()`, plus `assemble(parts)` for mating pieces.
-- Launch `live NAME` once in the background for a new design unless declined. Leave the tab open. Run `build FILE` after each meaningful edit. Inspect `files/views.png` and any `assembly.png`, fix warnings and show the preview, size and fit assumptions. Use `slice FILE` for real estimates.
+- Run `build FILE` after each meaningful edit. After the first successful build, launch `live NAME` once in the background unless declined. Leave the tab open. Inspect `files/views.png` and any `assembly.png`, fix warnings and show the preview, size and fit assumptions. Use `slice FILE` for real estimates.
 
 ## Printing
 

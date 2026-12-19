@@ -16,6 +16,13 @@ def serve(args):
     output = folder / "files"
     preview = output / "preview.html"
     status = folder / ".status"
+    # The build publishes preview.html atomically. Don't launch an empty tab.
+    if not args.no_open:
+        deadline = time.monotonic() + 1800
+        while not preview.is_file():
+            if time.monotonic() >= deadline:
+                raise ValueError("No finished model yet. Run cad live again after building.")
+            time.sleep(0.4)
     nonce = secrets.token_urlsafe(24)
     route = "/" + nonce + "/"
     last_seen = time.monotonic()
@@ -37,11 +44,18 @@ def serve(args):
                 mime = "text/html"
             else:
                 stamp = str(preview.stat().st_mtime_ns) if preview.is_file() else ""
-                state = status.read_text() if status.exists() else "Waiting for the first build"
+                state = status.read_text(encoding="utf8") if status.exists() else (
+                    "Ready" if stamp else "Waiting for the first build…"
+                )
+                if state.endswith("…") and status.exists() and time.time()-status.stat().st_mtime > 1200:
+                    state = "Update interrupted · Check the agent"
                 model = None
                 if stamp and stamp != self.headers.get("X-Model"):
                     page = preview.read_text(encoding="utf8")
                     model = json.loads(page.split("const data=", 1)[1].split(", gl=c.getContext", 1)[0])
+                    if "image" not in model and (output / "views.png").is_file():
+                        import base64
+                        model["image"] = base64.b64encode((output / "views.png").read_bytes()).decode()
                 body = json.dumps(dict(stamp=stamp, status=state, model=model))
                 mime = "application/json"
             content = body.encode()
