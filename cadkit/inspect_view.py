@@ -65,7 +65,10 @@ class Inspector:
         style.OnLeftButtonUp()
         obj = self.v.interactor
         if self.start and np.linalg.norm(np.subtract(obj.GetEventPosition(), self.start)) < 4:
-            self.pick(*obj.GetEventPosition())
+            if self.v.print_hit(*self.start):
+                self.v.prepare()
+            else:
+                self.pick(*obj.GetEventPosition())
         self.start = None
 
     def clear(self):

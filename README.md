@@ -20,7 +20,7 @@ Keep your printer online and sign in to Bambu Studio with the account you use fo
 
 Tell the agent how you’ll use the part and what filament is loaded. It assumes PLA unless configured otherwise and chooses the orientation, finish, strength settings, supports and brim.
 
-Ask **“Get this ready to print.”** The agent checks the design, estimates time and material, and opens the sliced file in Bambu Studio. Check the printer, filament and clear plate, then confirm the print in Studio. Watch the first layer. You can follow progress in Bambu Handy.
+Click **Prepare to Print** in the desktop preview or ask **“Get this ready to print.”** The agent checks the design, estimates time and material, and opens the sliced file in Bambu Studio. Check the printer, filament and clear plate, then confirm the print in Studio. Watch the first layer. You can follow progress in Bambu Handy.
 
 For other printers, open the STL in your own slicer and choose the matching printer profile.
 

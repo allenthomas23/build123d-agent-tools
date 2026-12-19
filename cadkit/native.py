@@ -1,6 +1,8 @@
-"""Native VTK viewer. Only reads the last published mesh and progress file."""
+"""Native VTK viewer. Prepares the current design in a separate CLI process."""
 
 import base64
+import hashlib
+import subprocess
 import json
 import sys
 import time
@@ -43,6 +45,40 @@ def read_scene(path, metadata=False):
     if metadata:
         return (*scene, model.get("names", []), model.get("assembly_names", []))
     return scene
+
+
+def print_command(folder, stamp):
+    """Replay only known build options, never printer commands from a design."""
+    from .planning import KEYS
+
+    source = folder / (folder.name + ".py")
+    files = folder / "files"
+    report = json.loads((files / "report.json").read_text(encoding="utf8"))
+    replay = report.get("preview")
+    if (
+        not replay
+        or replay["stamp"] != stamp
+        or (files / "preview.html").stat().st_mtime_ns != stamp
+        or hashlib.sha256(source.read_bytes()).hexdigest() != replay["source"]
+    ):
+        raise ValueError("Rebuild this design first.")
+    cmd = [
+        sys.executable,
+        "-m",
+        "cadkit.cli",
+        "print",
+        str(source),
+        "--printer=" + report["printer"],
+        "--material=" + report["material"],
+    ]
+    for key, value in replay["overrides"].items():
+        cmd.append(f"--set={key}={value}")
+    for key in KEYS:
+        value = replay["settings"].get(key)
+        # Per-piece orientations are read from the unchanged source.
+        if key != "material" and value is not None and not isinstance(value, dict):
+            cmd.append(f"--{key.replace('_', '-')}={value}")
+    return cmd
 
 
 class Viewer:
@@ -100,7 +136,53 @@ class Viewer:
             13,
         )
         self.renderer.AddViewProp(self.shortcuts)
+        self.worker = None
+        self.notice = None
+        self.button = _text("  Prepare to Print  ", 0.965, 0.935, 16, True)
+        style = self.button.GetTextProperty()
+        style.SetJustificationToRight()
+        style.SetVerticalJustificationToCentered()
+        style.SetColor(1, 1, 1)
+        style.SetBackgroundOpacity(1)
+        style.FrameOn()
+        style.SetFrameWidth(8)
+        self.button.PickableOff()
+        self.renderer.AddViewProp(self.button)
         self.reload()
+
+    def update_button(self, busy):
+        disabled = busy or self.revision is not None
+        color = (0.39, 0.45, 0.52) if disabled else (0.02, 0.36, 0.61)
+        style = self.button.GetTextProperty()
+        style.SetFrameColor(*color)
+        style.SetBackgroundColor(*color)
+        self.button.SetInput("  Preparing…  " if self.worker else "  Prepare to Print  ")
+
+    def print_hit(self, x, y):
+        bounds = [0.0] * 4
+        self.button.GetBoundingBox(self.renderer, bounds)
+        origin_x, origin_y = self.button.GetPositionCoordinate().GetComputedDisplayValue(self.renderer)
+        return bounds[0] <= x - origin_x <= bounds[1] and bounds[2] <= y - origin_y <= bounds[3]
+
+    def prepare(self):
+        if self.worker is not None:
+            return
+        if self.revision is not None:
+            self.inspector.info.SetInput("Press L for the latest design before printing.")
+            self.window.Render()
+            return
+        try:
+            if self.current_status().endswith("…"):
+                return
+            cmd = print_command(self.folder, self.stamp)
+            with (self.folder / "files" / "prepare.log").open("w") as log:
+                self.worker = subprocess.Popen(cmd, cwd=printer.ROOT, stdout=log, stderr=subprocess.STDOUT)
+            self.inspector.info.SetInput("")
+            self.notice = None
+        except (OSError, ValueError, KeyError, TypeError):
+            self.inspector.info.SetInput("Could not prepare. Ask the agent to rebuild this design.")
+        self.tick()
+        self.window.Render()
 
     def reload(self, revision=None):
         stamp = self.preview.stat().st_mtime_ns
@@ -112,6 +194,8 @@ class Viewer:
         self.show(assembly if assembled else layout, assembled, bool(assembly), sizes)
         self.layout, self.assembly, self.sizes = layout, assembly, sizes
         self.stamp = stamp
+        self.notice = None
+        self.update_button(False)
 
     def show(self, items, assembled, can_toggle, sizes):
         verts = np.vstack([i.mesh.verts for i in items])
@@ -210,17 +294,38 @@ class Viewer:
         )
         self.renderer.ResetCameraClippingRange()
 
+    def current_status(self):
+        state = self.status.read_text(encoding="utf8").strip() if self.status.exists() else "Ready"
+        if state.endswith("…") and time.time() - self.status.stat().st_mtime > 1200:
+            return "Update interrupted. Showing the last good model."
+        return state
+
     def tick(self, *args):
         changed = False
         try:
             if self.preview.stat().st_mtime_ns != self.stamp:
                 self.reload()
                 changed = True
-            state = self.status.read_text(encoding="utf8").strip() if self.status.exists() else "Ready"
-            if state.endswith("…") and time.time() - self.status.stat().st_mtime > 1200:
-                state = "Update interrupted. Showing the last good model."
+            state = self.current_status()
         except (OSError, ValueError, KeyError, IndexError):
             state = "Waiting for a complete update. Showing the last good model."
+        if self.worker is not None:
+            code = self.worker.poll()
+            if code is None:
+                if not state.endswith("…"):
+                    state = "Preparing print…"
+            else:
+                self.worker = None
+                self.notice = (
+                    "Review and confirm in your slicer. Nothing sent."
+                    if code == 0
+                    else "Preparation failed. Ask the agent to check files/prepare.log."
+                )
+                changed = True
+        elif self.notice and state.endswith("…"):
+            self.notice = None
+        state = self.notice or state
+        self.update_button(state.endswith("…"))
         if state.endswith("…"):
             self.ring.SetRadius(5 + 2 * np.sin(time.monotonic() * 6))
             self.dot.VisibilityOn()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import importlib.util
 import json
 import sys
@@ -117,6 +118,7 @@ def build(
     from . import planning
 
     path = path.resolve()
+    source_hash = hashlib.sha256(path.read_bytes()).hexdigest()
     if settings is None:
         settings = planning.preferences(path)
     if "PRINT" in (overrides or {}):
@@ -246,7 +248,15 @@ def build(
                     f.unlink(missing_ok=True)
         except (ValueError, TypeError, AttributeError):
             pass
-    _write_report(result)
+    replay = None
+    if images:
+        replay = dict(
+            stamp=(out_dir / "preview.html").stat().st_mtime_ns,
+            source=source_hash,
+            overrides=overrides or {},
+            settings=settings,
+        )
+    _write_report(result, replay)
     return result
 
 
@@ -257,9 +267,10 @@ def _short_traceback(exc: Exception, path: Path) -> str:
     return "\n".join(lines + [f"  {type(exc).__name__}: {exc}"])
 
 
-def _write_report(result: Result) -> None:
+def _write_report(result: Result, replay) -> None:
     report = {
         "part_file": result.name,
+        "preview": replay,
         "printer": printer.profile_id,
         "material": printer.material,
         "orientations": result.poses,
