@@ -1,0 +1,64 @@
+# Bambu Lab A1 mini, 0.4 mm nozzle.
+#
+# The clearances and hole compensation are starting values for PLA on a
+# well-tuned machine. Print parts/examples/clearance_test.py once, see which
+# pegs fit how, and adjust [clearance] and [holes] to match your printer.
+# To add another printer, copy this file, edit it, and set `printer` in cad.toml.
+
+name = "Bambu Lab A1 mini"
+notes = """Open frame bed-slinger: PLA, PETG and TPU print well. ABS and ASA warp \
+without an enclosure. Tall, thin parts can wobble because the bed moves in Y; \
+keep height under about 4x the footprint width or add a brim."""
+
+[build_volume] # mm
+x = 180
+y = 180
+z = 180
+margin = 5 # keep parts at least this far from the edges of the plate
+
+[nozzle]
+diameter = 0.4
+line_width = 0.42
+
+[layers]
+height = 0.20 # default layer height; Z sizes print best as multiples of it
+
+[limits]
+min_wall = 0.84         # two perimeters; anything thinner may not print at all
+recommended_wall = 1.6  # four perimeters; use for parts that take load
+min_feature = 0.8       # smallest pin, rib or detail worth modeling
+max_overhang_deg = 45   # steepest overhang (from vertical) that prints without support
+max_bridge = 20         # longest unsupported horizontal span that bridges cleanly, mm
+max_unsupported_hole_d = 8  # sideways (horizontal) holes up to this diameter print without support
+min_text_height = 4     # smallest embossed or engraved text that stays readable, mm
+
+# Gap per side between two printed surfaces that fit together, mm.
+# A 10 mm peg with a "sliding" fit goes in a 10 + 2 * 0.25 = 10.5 mm hole.
+[clearance]
+press = 0.10    # tight; needs force, holds without glue
+snug = 0.15     # pushes in by hand, does not fall out
+sliding = 0.25  # moves freely: lids, drawers, hinges
+loose = 0.40    # drops in; parts that must never bind
+
+[holes]
+# Printed vertical holes come out smaller than modeled. Added to the diameter
+# by fit.hole() and fit.screw(); do not add it again.
+compensation = 0.15
+
+# Bambu Studio presets for `cad slice`, named exactly as in Bambu Studio.
+# Override any of them in local.toml's [slicer], for example with your own saved presets.
+[slicer]
+machine = "Bambu Lab A1 mini 0.4 nozzle"
+process = "0.20mm Standard @BBL A1M"
+bed_type = "Textured PEI Plate"
+
+[slicer.filaments] # filament preset for each material in cad.toml
+PLA = "Bambu PLA Basic @BBL A1M"
+PETG = "Bambu PETG HF @BBL A1M"
+TPU = "Bambu TPU 95A @BBL A1M"
+
+# Sending prints over the local network (`cad print`). The printer's address and
+# access code go in local.toml, not here.
+[lan]
+upload_dir = "/"                     # where the file goes on the printer's SD card
+start_url = "file:///sdcard/{file}"  # X1, P1 and A1 series; newer models (P2S, H2) use "ftp:///{file}"

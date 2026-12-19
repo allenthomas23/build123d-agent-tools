@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+out/
+scratch/
+.DS_Store
+local.toml

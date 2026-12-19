@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(uv run cad:*)",
+      "Bash(uv sync)",
+      "Read(./out/**)"
+    ],
+    "ask": [
+      "Bash(uv run cad print:*)"
+    ],
+    "deny": [
+      "Read(./local.toml)"
+    ]
+  }
+}

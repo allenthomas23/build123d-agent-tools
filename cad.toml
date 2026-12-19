@@ -1,0 +1,17 @@
+# Project defaults, read by the `cad` command from the repository root.
+# Your own printer, slicer presets and network details go in
+# local.toml instead (copy local.example.toml); it overrides these and isn't committed.
+
+# Which file in printers/ describes the printer: design limits and default slicer presets.
+printer = "bambu-a1-mini"
+
+# Default filament, for weight estimates and the slicer's filament preset. See [materials].
+material = "PLA"
+
+# Densities in g/cm³, for weight estimates only.
+[materials]
+PLA = 1.24
+PETG = 1.27
+TPU = 1.21
+ABS = 1.04
+ASA = 1.07

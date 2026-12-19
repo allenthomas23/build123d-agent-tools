@@ -1,0 +1,38 @@
+# This computer's own setup. `uv run cad setup-printer` creates local.toml from this
+# file and fills in the [printer] section for you. local.toml is gitignored, so the
+# access code never leaves this computer. Every setting is optional.
+
+# The printer profile for the printer you own, if it isn't cad.toml's (a file name in printers/).
+# profile = "bambu-a1-mini"
+
+# The filament you usually load: picks the slicer's filament preset and weight estimates.
+# material = "PLA"
+
+# macOS: the app `cad build --open` opens STL files in.
+# open_with = "Bambu Studio"
+
+[slicer]
+# Bambu Studio presets, named exactly as in Bambu Studio's dropdowns. Your own saved
+# presets work too. Anything left out comes from the printer profile in printers/.
+# machine = "Bambu Lab A1 mini 0.4 nozzle"
+# process = "0.20mm Standard @BBL A1M"
+# filament = "Bambu PLA Basic @BBL A1M"
+# bed_type = "Textured PEI Plate"    # or "Cool Plate", "Engineering Plate", "High Temp Plate"
+
+# Only if Bambu Studio isn't found on its own (the app, or the bambu-studio executable).
+# path = "/Applications/BambuStudio.app"
+
+[printer]
+# For `cad print` and `cad status`. The printer must be in LAN Only mode with Developer
+# Mode on. The IP address and access code are on the printer's screen under
+# Settings > Network (LAN Only); the serial number is under Settings > Device.
+ip = ""
+serial = ""
+access_code = ""
+
+# Print options, sent with every print.
+use_ams = false        # true if an AMS (lite) feeds the filament
+timelapse = false
+bed_leveling = true
+flow_cali = false
+vibration_cali = true
