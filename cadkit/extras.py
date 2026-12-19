@@ -55,14 +55,20 @@ def register(sub):
 
 
 def open_slice(folder):
-    from . import printer
-    from .slicer import find_studio, SlicerError
-
     path = folder / "files" / (folder.name + ".gcode.3mf")
     if not path.is_file():
         raise ValueError("Slice this version first.")
     if (folder / (folder.name + ".py")).stat().st_mtime_ns > path.stat().st_mtime_ns:
         raise ValueError("The design changed. Slice it again.")
+    open_sliced_file(path)
+
+
+def open_sliced_file(path):
+    """Open the exact slice locally for review. The user sends it from the slicer."""
+    from . import printer
+    from .slicer import find_studio, SlicerError
+
+    path = path.resolve(strict=True)
     try:
         if printer.engine == "orca":
             from .cli import open_in_slicer
@@ -71,15 +77,15 @@ def open_slice(folder):
         else:
             studio = find_studio()
             if sys.platform == "darwin":
-                app = Path(studio.command[0]).parents[2]
+                app = Path(studio.command[0]).parent.parent.parent
                 if app.suffix == ".app":
                     subprocess.run(["open", "-a", str(app), str(path)], check=True)
                     return
             subprocess.Popen(
                 [*studio.command, str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
             )
-    except (SlicerError, subprocess.SubprocessError) as exc:
-        raise ValueError(f"Open {path.name} in your slicer's Preview.") from exc
+    except (SlicerError, OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(f"Open {path} in your slicer's Preview.") from exc
 
 
 def cost(grams):

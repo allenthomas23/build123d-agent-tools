@@ -10,18 +10,18 @@ Try “Show my designs”, “Widen this hole”, “Test the fit first” or �
 
 ## First time
 
-1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and download a fresh copy of this repo. For slicing, install and open [Bambu Studio](https://bambulab.com/download/studio).
+1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and download a fresh copy of this repo. Install and open [Bambu Studio](https://bambulab.com/download/studio).
 2. Open the folder in your local coding agent and say **“Set me up and show me the clearance test.”** You can design without a printer.
 3. When ready, finish the printer's own setup and calibration. Load filament, fit the plate and insert a microSD card. Ask **“Help me print the clearance test.”**
 
 ## Printing
 
-Tell the agent how the part will be used. It chooses orientation, layers, walls, infill, supports and brim. You can specify any of these. PLA is the starting default. Direct printing checks the selected spool when reported. Verify the label before approving. Tell the agent your spool price and weight for a filament cost estimate. Ask it to monitor an active print while the session stays open.
+Keep your printer online and sign in to Bambu Studio with the account you use for Bambu Handy. No network changes or printer access code needed.
 
-For the simplest first print, open the STL files in your slicer, check the printer and filament, and print there. Any printer with an STL slicer can use this route.
+Tell the agent how you’ll use the part and what filament is loaded. It assumes PLA unless configured otherwise and chooses the orientation, finish, strength settings, supports and brim.
 
-Direct start is experimental for the A1 mini and A1 with a 0.4 mm nozzle. It has only been tested in simulation. On a trusted network, enable [LAN Only and Developer Mode](https://blog.bambulab.com/updates-and-third-party-integration-with-bambu-connect/). This disconnects cloud features including Handy. Enter the printer details in the private prompts, never in chat. Your system keychain holds the code.
+Ask **“Get this ready to print.”** The agent checks the design, estimates time and material, and opens the sliced file in Bambu Studio. Check the printer, filament and clear plate, then confirm the print in Studio. Watch the first layer. You can follow progress in Bambu Handy.
 
-Check the design, plate and material before saying yes. Watch the first layer. If the printer doesn't respond, check its screen before trying again.
+For other printers, open the STL in your own slicer and choose the matching printer profile.
 
-Share the Git repo, not a zip of your working folder. Designs, calibration and local settings are ignored by Git. Only run trusted part scripts.
+Share the GitHub link. Designs, calibration and local settings stay on your computer. Only run trusted part scripts.

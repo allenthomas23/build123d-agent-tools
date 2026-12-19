@@ -63,13 +63,14 @@ def main(argv: list[str] | None = None) -> int:
     sl = sub.add_parser("slice", help="build a part, then slice it with Bambu Studio into a .gcode.3mf")
     build_options(sl)
 
-    pr = sub.add_parser("print", help="build, slice and send a part to the printer (needs --yes to start)")
+    pr = sub.add_parser("print", help="build, slice and open for confirmation in Bambu Studio")
     build_options(pr)
-    pr.add_argument("--plate", type=int, metavar="N")
-    pr.add_argument("--yes", metavar="TICKET", help="start the print; only after the user has said yes to it")
+    pr.add_argument("--lan", action="store_true", help="use optional direct LAN printing instead")
+    pr.add_argument("--plate", type=int, metavar="N", help="select one plate for --lan")
+    pr.add_argument("--yes", metavar="TICKET", help="start an explicitly approved --lan job")
 
-    sub.add_parser("status", help="show what the printer is doing")
-    sub.add_parser("setup-printer", help="private printer setup").add_argument(
+    sub.add_parser("status", help="check an optional LAN connection")
+    sub.add_parser("setup-printer", help="set up optional direct LAN printing").add_argument(
         "--terminal", action="store_true"
     )
     d = sub.add_parser("doctor", help="check design and slicing, optionally printer status")
@@ -247,9 +248,30 @@ def cmd_slice(args) -> int:
 
 
 def cmd_print(args):
-    from .jobs import print_job
+    if args.lan:
+        from .jobs import print_job
 
-    return print_job(args, _slice)
+        return print_job(args, _slice)
+
+    if args.yes is not None or args.plate is not None:
+        raise ValueError("--yes and --plate require --lan. Normally you confirm the plate in Studio.")
+    from . import printer
+    from .extras import open_sliced_file
+
+    sliced, code = _slice(args)
+    if code or not sliced or sliced.warnings:
+        print("Fix the build or slicing issues before printing. Nothing sent.")
+        return code or 3
+    open_sliced_file(sliced.path)
+    app = "OrcaSlicer" if printer.engine == "orca" else "Bambu Studio"
+    print(f"Ready for review in {app}. Nothing sent.")
+    if sliced.plates > 1:
+        print("Select one plate at a time. Clear the bed between prints.")
+    print(
+        f"Check {printer.name}, {printer.material} and the clear {sliced.presets['bed_type']}. "
+        f"Confirm the print in {app} and watch the first layer."
+    )
+    return 0
 
 
 def cmd_status(args):
@@ -290,21 +312,13 @@ def cmd_doctor(args):
         except SlicerError as exc:
             print("Design ready. Slicing unavailable.", exc)
             return 3
-    if printer.engine == "bambu":
-        if not find_studio().ca_file:
-            print("Slicing ready. Direct printing needs Bambu Studio printer certificates.")
-            return 3
-        print("Printer certificates found.")
     if not printer.LOCAL:
         print("First use: confirm these printer defaults before printing.")
     if args.online:
+        if printer.engine == "bambu" and not find_studio().ca_file:
+            raise ValueError("LAN status needs Bambu Studio printer certificates.")
         return cmd_status(args)
-    print(
-        "Printer not contacted.",
-        "Connection configured."
-        if printer.connection.get("serial")
-        else "Optional direct printing needs setup-printer.",
-    )
+    print("Printer not contacted. Use cad print FILE to review the slice in your slicer.")
     return 0
 
 

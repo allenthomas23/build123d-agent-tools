@@ -10,6 +10,6 @@ Use `uv run cad` from here. Run commands and fix errors yourself. Ask about the 
 
 ## Printing
 
-Offer manual slicing or experimental direct start. Explain LAN Only disables cloud access. With permission launch `setup-printer` for private entry. Never request or expose credentials.
+Use `slice FILE` for estimates. For printing run `print FILE` to open the checked slice in Bambu Studio. Keep cloud settings unchanged. Summarize time, filament, plate and cleanup. Have the user verify printer, loaded spool and clear bed, confirm in Studio and watch the first layer. Never click Print for them.
 
-Check `status` when connected. Use `slice FILE` for estimates. Run `print FILE` before approval. Ask which plate if needed and use `--plate N`. Exit 4 means waiting. Show the exact job, time, material, feed, plate and cleanup. Confirm clear plate, correct spool and first-layer supervision. Only after explicit approval here for that job repeat with `--yes TICKET`. Ask again after changes or expiry. Never bypass checks or automatically retry.
+Only for explicitly requested direct LAN printing, follow [LAN instructions](docs/TOOLS.md#direct-lan-printing). Never request or expose credentials.

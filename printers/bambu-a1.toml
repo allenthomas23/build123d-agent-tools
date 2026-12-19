@@ -51,7 +51,7 @@ PLA = "Bambu PLA Basic @BBL A1"
 PETG = "Bambu PETG HF @BBL A1"
 TPU = "Bambu TPU 95A @BBL A1"
 
-# Sending prints over the local network (`cad print`). The printer's address and
+# Sending prints over the local network (`cad print --lan`). The printer's address and
 # access code go in local.toml, not here.
 [lan]
 upload_dir = "/"                     # where the file goes on the printer's SD card

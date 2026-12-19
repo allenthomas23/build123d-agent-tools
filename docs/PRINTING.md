@@ -13,7 +13,7 @@ Run `cad printer` for local limits. Ask for the load, heat, movement, mounting a
 PRINT = {"use": "strong", "finish": "polished", "load_axis": "x"}
 ```
 
-Pick everyday, strong, detail, prototype, fit, outdoor or flexible. Outdoor suggests PETG and flexible suggests TPU. Confirm suitability before use. Default PLA yields to a compatible reported spool. Confirm the actual label when unknown.
+Pick everyday, strong, detail, prototype, fit, outdoor or flexible. Outdoor suggests PETG and flexible suggests TPU. Confirm suitability before use. Use the configured material (default PLA). Verify the loaded spool in Studio. Only direct LAN printing checks a reported spool.
 
 For smoother surfaces choose `finish` smooth (0.12 mm) or polished (0.08 mm, slowest). Standard keeps the usual layer height. An explicit layer wins. Round exposed edges where useful, face the visible side forward to hide the rear seam and keep supports off it. Compare slice times. Never promise gloss.
 

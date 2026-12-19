@@ -109,7 +109,7 @@ def select_material(value):
 
 select_material(material)
 
-# The printer on the network, for `cad print` and `cad status` (local.toml's [printer]).
+# The printer on the network, for `cad print --lan` and `cad status` (local.toml's [printer]).
 connection: dict = dict(LOCAL.get("printer", {}))
 
 # macOS app that `cad build --open` opens STL files in.
