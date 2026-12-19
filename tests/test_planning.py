@@ -43,6 +43,40 @@ class TestPlanning(unittest.TestCase):
             with self.assertRaises(ValueError):
                 planning.preferences(p, NS(infill=105))
 
+    def test_finish(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(printer, "material", "PLA"):
+            p = Path(tmp) / "test.py"
+            p.write_text('PRINT={"use":"strong","finish":"polished"}')
+
+            def plan(**flags):
+                return planning.process(planning.preferences(p, NS(**flags)), {}, {}, flat_top=True)
+
+            standard = plan(finish="standard")
+            self.assertNotIn("outer_wall_speed", standard)
+            self.assertNotIn("ironing_type", standard)
+            for finish, layer, speed in [("smooth", "0.12", "60"), ("polished", "0.08", "40")]:
+                result = plan(finish=finish)
+                self.assertEqual(result["layer_height"], layer)
+                self.assertEqual(result["outer_wall_speed"], speed)
+                self.assertEqual(result["seam_position"], "back")
+                self.assertEqual(result["ironing_type"], "topmost")
+                self.assertEqual(result["wall_loops"], "4")
+                self.assertEqual(result["sparse_infill_density"], "30%")
+                self.assertGreaterEqual(int(result["bottom_shell_layers"]) * float(layer), 0.6)
+            self.assertEqual(plan(layer=0.16)["layer_height"], "0.16")
+            self.assertEqual(plan(ironing="off")["ironing_type"], "no ironing")
+            self.assertEqual(plan(use="fit")["ironing_type"], "no ironing")
+            self.assertEqual(planning.process(planning.preferences(p), {}, {})["ironing_type"], "no ironing")
+            with patch.object(printer, "material", "PETG"):
+                self.assertEqual(plan()["ironing_type"], "no ironing")
+            with self.assertRaises(ValueError):
+                plan(finish="glossy")
+
+    def test_flat_top(self):
+        self.assertTrue(planning.broad_top(Mesh.of(bd.Box(40, 20, 4))))
+        self.assertFalse(planning.broad_top(Mesh.of(bd.Sphere(20))))
+        self.assertFalse(planning.broad_top(Mesh.of(bd.Cylinder(20, 5) - bd.Cylinder(19, 6))))
+
     def test_overhang_only(self):
         part = NS(warnings=["overhang"], overhang_warning="overhang")
         result = NS(warnings=[], parts={"p": part}, process={"enable_support": "1"}, files=[Path("p.stl")])

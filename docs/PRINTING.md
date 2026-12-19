@@ -10,10 +10,14 @@ Run `cad printer` for local limits. Ask for the load, heat, movement, mounting a
 ## Save choices in the model
 
 ```python
-PRINT = {"use": "strong", "load_axis": "x"}
+PRINT = {"use": "strong", "finish": "polished", "load_axis": "x"}
 ```
 
 Pick everyday, strong, detail, prototype, fit, outdoor or flexible. Outdoor suggests PETG and flexible suggests TPU. Confirm suitability before use. Default PLA yields to a compatible reported spool. Confirm the actual label when unknown.
+
+For smoother surfaces choose `finish` smooth (0.12 mm) or polished (0.08 mm, slowest). Standard keeps the usual layer height. An explicit layer wins. Round exposed edges where useful, face the visible side forward to hide the rear seam and keep supports off it. Compare slice times. Never promise gloss.
+
+Fine finishes iron broad, flat PLA tops on single pieces except fit tests. Set `ironing` off for mating surfaces or delicate details, on for a suitable visible top.
 
 Auto orientation compares six faces. Set `down` to keep for an intentional orientation, or name a face. For assemblies use a mapping like `{"base":"bottom","lid":"top"}`. Protect mating faces and lettering. Recheck the rotated preview.
 

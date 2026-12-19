@@ -7,9 +7,13 @@ import math
 from pathlib import Path
 
 USES = ("everyday", "strong", "detail", "prototype", "outdoor", "flexible", "fit")
+FINISHES = ("standard", "smooth", "polished")
+IRONING = ("auto", "on", "off")
 FACES = ("auto", "keep", "bottom", "top", "left", "right", "front", "back")
 KEYS = (
     "use",
+    "finish",
+    "ironing",
     "material",
     "down",
     "load_axis",
@@ -24,6 +28,8 @@ KEYS = (
 
 def options(parser):
     parser.add_argument("--use", choices=USES, help="design intent")
+    parser.add_argument("--finish", choices=FINISHES, help="surface finish independent of use")
+    parser.add_argument("--ironing", choices=IRONING, help="smooth the topmost flat surface")
     parser.add_argument("--down", choices=FACES, help="face on the bed, in model coordinates")
     parser.add_argument("--load-axis", choices=("x", "y", "z"), help="keep this axis parallel to layers")
     parser.add_argument("--supports", choices=("auto", "on", "off"))
@@ -52,6 +58,8 @@ def preferences(path: Path, args=None):
     settings.setdefault("use", "everyday")
     values = dict(
         use=USES,
+        finish=FINISHES,
+        ironing=IRONING,
         load_axis=("x", "y", "z"),
         supports=("auto", "on", "off"),
         brim=("auto", "on", "off"),
@@ -82,12 +90,22 @@ def requested_material(settings):
 
 
 def layer_height(settings, default):
+    if settings.get("finish") in ("smooth", "polished"):
+        return settings.get("layer", 0.12 if settings["finish"] == "smooth" else 0.08)
     return settings.get(
         "layer", {"detail": 0.12, "prototype": 0.24, "fit": 0.16}.get(settings["use"], default)
     )
 
 
-def process(settings, parts, poses):
+def broad_top(mesh):
+    """Look for a broad horizontal top, excluding thin rims and small details."""
+    height = mesh.verts[:, 2].max()
+    top = (mesh.face_normals[:, 2] > 0.99999) & (mesh.centroids[:, 2] > height - 0.01)
+    x, y = mesh.verts[:, :2].max(axis=0) - mesh.verts[:, :2].min(axis=0)
+    return bool(mesh.areas[top].sum() >= max(100, 0.4 * x * y))
+
+
+def process(settings, parts, poses, *, flat_top=False):
     from . import printer
 
     purpose = settings["use"]
@@ -107,8 +125,9 @@ def process(settings, parts, poses):
     brim_type = {"on": "outer_only", "off": "no_brim", "auto": "outer_only" if unstable else "auto_brim"}[
         brim
     ]
-    return dict(
-        layer_height=str(layer_height(settings, printer.layer_height)),
+    layer = layer_height(settings, printer.layer_height)
+    result = dict(
+        layer_height=str(layer),
         wall_loops=str(settings.get("walls", walls)),
         sparse_infill_density=f"{settings.get('infill', infill)}%",
         enable_support="1" if enable else "0",
@@ -117,6 +136,22 @@ def process(settings, parts, poses):
         brim_type=brim_type,
         brim_width="6" if brim_type == "outer_only" else "5",
     )
+
+    finish = settings.get("finish", "standard")
+    ironing = settings.get("ironing", "auto")
+    if finish != "standard":
+        # Keep roughly the standard 0.6 mm floor even with finer layers.
+        result.update(
+            outer_wall_speed="60" if finish == "smooth" else "40",
+            seam_position="back",
+            bottom_shell_layers=str(max(3, math.ceil(0.6 / layer - 1e-6))),
+            resolution="0.008" if finish == "smooth" else "0.005",
+        )
+        if ironing == "auto":
+            ironing = "on" if flat_top and printer.material == "PLA" and purpose != "fit" else "off"
+    if ironing != "auto":
+        result["ironing_type"] = "topmost" if ironing == "on" else "no ironing"
+    return result
 
 
 def orientation(part, mesh, settings, name):

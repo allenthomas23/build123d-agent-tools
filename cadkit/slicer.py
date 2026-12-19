@@ -250,7 +250,7 @@ class SliceResult:
             f"  {time}, {math.ceil(self.filament_g)} g of filament, {self.plates} plate{'s' if self.plates != 1 else ''}"
             + (", uses supports" if self.supports else ", no supports")
             + (", uses brim" if any(p.get("brim") for p in self.details) else ", no brim"),
-            "  presets: " + " | ".join(self.presets[k] for k in ("machine", "process", "filament")),
+            "  base presets: " + " | ".join(self.presets[k] for k in ("machine", "process", "filament")),
             f"  bed: {self.presets['bed_type']}",
         ]
         from .extras import cost
@@ -314,7 +314,10 @@ def slice_files(stls: list[Path], out_dir: Path, name: str, process=None) -> Sli
         if orca:
             data.pop("inherits", None)
         if kind == "process" and process:
+            original_speed = data.get("outer_wall_speed")
             data.update(process)
+            if "outer_wall_speed" in process and isinstance(original_speed, list):
+                data["outer_wall_speed"] = [process["outer_wall_speed"]]
         if kind == "filament" and data.get("filament_type") != [printer.material]:
             raise SlicerError(f"Filament preset doesn't match {printer.material}. Select the correct preset.")
         if kind == "machine" and printer.profile_id in {"bambu-a1", "bambu-a1-mini"}:
@@ -390,7 +393,12 @@ def inspect_plates(path, bed, warnings, orca=False, process=None):
             settings = json.loads(archive.read("Metadata/project_settings.config"))
             for key, expected in (process or {}).items():
                 actual = settings.get(key)
-                if key in {"brim_width", "support_threshold_angle", "layer_height"} and actual is not None:
+                if key == "outer_wall_speed" and actual == [expected]:
+                    continue
+                if (
+                    key in {"brim_width", "support_threshold_angle", "layer_height", "resolution"}
+                    and actual is not None
+                ):
                     if math.isclose(float(actual), float(expected), abs_tol=1e-5):
                         continue
                 if actual != expected:

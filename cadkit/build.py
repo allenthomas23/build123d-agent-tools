@@ -34,6 +34,7 @@ class Result:
     assembled: bool = False
     poses: dict = field(default_factory=dict)
     process: dict = field(default_factory=dict)
+    finish: str = "standard"
 
     @property
     def ok(self) -> bool:
@@ -129,7 +130,9 @@ def build(
 
     out_dir = destination or output(path)
     out_dir.mkdir(parents=True, exist_ok=True)
-    result = Result(name, out_dir, params_of(module))
+    result = Result(name, out_dir, params_of(module), finish=settings.get("finish", "standard"))
+    if "PRINT" in result.params:
+        result.params["PRINT"] = settings
     (out_dir / "pending.json").unlink(missing_ok=True)
     (out_dir / (name + ".gcode.3mf")).unlink(missing_ok=True)
 
@@ -144,6 +147,7 @@ def build(
         raise BuildError("Bed face refers to a missing piece.")
     multiple = len(raw) > 1
 
+    flat_top = False
     items, cursor = [], 0.0
     for i, (part_name, part) in enumerate(raw.items()):
         if not isinstance(part_name, str) or any(ch in part_name for ch in "/\\"):
@@ -156,13 +160,18 @@ def build(
             result.warnings.append(f"{part_name}: no stable flat base. Add a flat or reorient.")
         placed = on_plate(oriented)
         mesh = Mesh.of(placed)
+        if not multiple and result.finish != "standard":
+            flat_top = planning.broad_top(mesh)
         check = checks.check_part(part_name, placed, mesh)
         result.parts[part_name] = check
 
         stem = f"{name}-{part_name}" if multiple else name
         for suffix, export in ((".stl", bd.export_stl), (".step", bd.export_step)):
             target = out_dir / f"{stem}{suffix}"
-            export(placed, str(target))
+            if suffix == ".stl" and result.finish != "standard":
+                export(placed, str(target), angular_tolerance=0.06 if result.finish == "smooth" else 0.04)
+            else:
+                export(placed, str(target))
             result.files.append(target)
 
         # Lay parts side by side for the picture.
@@ -173,7 +182,7 @@ def build(
             Item(mesh, PALETTE[i % len(PALETTE)], {OVERHANG: check.overhang_mask, THIN: check.thin_mask})
         )
 
-    result.process = planning.process(settings, result.parts, result.poses)
+    result.process = planning.process(settings, result.parts, result.poses, flat_top=flat_top)
     if images:
         sizes = "   ".join(
             f"{n} {c.size[0]:.1f} x {c.size[1]:.1f} x {c.size[2]:.1f} mm" for n, c in result.parts.items()
@@ -254,6 +263,7 @@ def _write_report(result: Result) -> None:
         "printer": printer.profile_id,
         "material": printer.material,
         "orientations": result.poses,
+        "finish": result.finish,
         "process": result.process,
         "params": {k: v for k, v in result.params.items()},
         "parts": {n: c.as_dict() for n, c in result.parts.items()},
@@ -287,6 +297,10 @@ def summary(result: Result) -> str:
         f"  {p['layer_height']} mm layers, {p['wall_loops']} walls, {p['sparse_infill_density']} infill, "
         f"supports {'on' if p['enable_support'] == '1' else 'off'}, brim {p['brim_type']}"
     )
+    if result.finish != "standard":
+        lines.append(f"  {result.finish} finish, outer walls {p['outer_wall_speed']} mm/s, rear seam")
+    if "ironing_type" in p:
+        lines.append("  ironing: " + ("topmost surface" if p["ironing_type"] == "topmost" else "off"))
     if result.assembled:
         lines.append("  assembly: " + ("parts overlap" if result.clashes else "no overlaps"))
     warnings = [f"{n}: {w}" for n, c in result.parts.items() for w in c.warnings] + result.warnings
