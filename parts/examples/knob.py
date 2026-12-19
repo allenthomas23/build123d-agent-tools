@@ -3,6 +3,8 @@
 from build123d import *
 from cadkit import fit
 
+PRINT = {"use": "fit"}
+
 SHAFT = 6
 FLAT_TO_EDGE = 5
 DEPTH = 12

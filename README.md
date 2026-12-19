@@ -4,7 +4,7 @@ Open this folder in Codex or Claude Code. Describe what you need, add a photo if
 
 > Make a stand for my phone. It's 78 mm wide and 9 mm thick with the case. Show me as you go.
 
-Drag to rotate, Shift-drag to move, scroll to zoom. Ask for changes. Each project stays in `designs/<name>/`. Open `files/preview.html` anytime. The STL and editable STEP files are beside it.
+A desktop preview opens after the first build. Drag to rotate, Shift-drag to move, scroll to zoom and press Space to switch assembly views. Ask for changes. Each project stays in `designs/<name>/`. Open `files/preview.html` anytime. The STL and editable STEP files are beside it.
 
 ## First time
 
@@ -13,6 +13,8 @@ Drag to rotate, Shift-drag to move, scroll to zoom. Ask for changes. Each projec
 3. When ready, finish the printer's own setup and calibration. Load filament, fit the plate and insert a microSD card. Ask **“Help me print the clearance test.”**
 
 ## Printing
+
+Tell the agent how the part will be used. It chooses orientation, layers, walls, infill, supports and brim. You can specify any of these. PLA is the starting default. Direct printing checks the selected spool when reported. Verify the label before approving.
 
 For the simplest first print, open the STL files in your slicer, check the printer and filament, and print there. Any printer with an STL slicer can use this route.
 

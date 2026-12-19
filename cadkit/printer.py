@@ -79,13 +79,6 @@ material: str = os.environ.get("CAD_MATERIAL") or LOCAL.get("material") or CONFI
 material = material.upper()
 engine = LOCAL.get("engine", "bambu")
 calibration_path = ROOT / "local/calibration.toml"
-calibration_key = f"{profile_id}-{nozzle:g}-{material}"
-if calibration_path.exists():
-    adjustments = tomllib.loads(calibration_path.read_text()).get(calibration_key, {})
-    clearance.update({k: v for k, v in adjustments.items() if k in clearance})
-    hole_compensation = adjustments.get("compensation", hole_compensation)
-density: float = CONFIG.get("materials", {}).get(material, 1.24)  # g/cm³
-
 # Bambu Studio presets for `cad slice`: the profile's defaults, then local.toml's [slicer].
 _slicer_defaults = {k: v for k, v in PROFILE.get("slicer", {}).items() if k != "filaments"}
 _filaments: dict = {
@@ -94,8 +87,27 @@ _filaments: dict = {
 }
 slicer: dict = {**_slicer_defaults, **{k: v for k, v in LOCAL.get("slicer", {}).items() if k != "filaments"}}
 _filaments.update(LOCAL.get("filaments_" + profile_id, {}))
-if "filament" not in LOCAL.get("slicer", {}) and material in _filaments:
-    slicer["filament"] = _filaments[material]
+
+
+def select_material(value):
+    """Apply calibration and preset together before constructing any geometry."""
+    global material, density, calibration_key, hole_compensation
+    material = value.strip().upper()
+    density = CONFIG.get("materials", {}).get(material, 1.24)
+    calibration_key = f"{profile_id}-{nozzle:g}-{material}"
+    adjustments = {}
+    if calibration_path.exists():
+        adjustments = tomllib.loads(calibration_path.read_text()).get(calibration_key, {})
+    clearance.update(PROFILE["clearance"])
+    clearance.update({k: v for k, v in adjustments.items() if k in clearance})
+    hole_compensation = adjustments.get("compensation", PROFILE["holes"]["compensation"])
+    if "filament" not in LOCAL.get("slicer", {}):
+        slicer.pop("filament", None)
+        if material in _filaments:
+            slicer["filament"] = _filaments[material]
+
+
+select_material(material)
 
 # The printer on the network, for `cad print` and `cad status` (local.toml's [printer]).
 connection: dict = dict(LOCAL.get("printer", {}))

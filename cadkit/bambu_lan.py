@@ -214,6 +214,9 @@ def describe(state: dict) -> str:
 def status(conn: Connection) -> dict:
     with Mqtt(conn) as m:
         m.wait_for(lambda s: "gcode_state" in s, 10)
+        if "gcode_state" in m.state:
+            key = "ams" if printer.connection.get("use_ams") else "vt_tray"
+            m.wait_for(lambda s: key in s, 1)
         return dict(m.state)
 
 
@@ -273,7 +276,7 @@ def upload(conn: Connection, local: bytes, remote_name: str) -> str:
     return remote
 
 
-def start(conn: Connection, remote_name: str, title: str, plate: int = 1) -> dict:
+def start(conn: Connection, remote_name: str, title: str, plate: int = 1, expected_feed=None) -> dict:
     """Start printing an uploaded .gcode.3mf. Returns the printer's state once it reacts."""
     lan = {**printer.PROFILE.get("lan", {}), **printer.connection}
     url = lan.get("start_url", "ftp:///{file}").format(file=remote_name.lstrip("/"))
@@ -305,7 +308,14 @@ def start(conn: Connection, remote_name: str, title: str, plate: int = 1) -> dic
     }
     with Mqtt(conn) as m:
         m.wait_for(lambda s: "gcode_state" in s, 10)
+        if "gcode_state" in m.state:
+            key = "ams" if printer.connection.get("use_ams") else "vt_tray"
+            m.wait_for(lambda s: key in s, 1)
         ready(m.state)
+        if expected_feed is not None:
+            from .feed import check
+
+            check(m.state, expected_feed)
         before_error = m.state.get("print_error", 0)
         m.request(payload)
         started = m.wait_for(

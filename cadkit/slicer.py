@@ -248,7 +248,8 @@ class SliceResult:
         lines = [
             f"sliced: {self.path.relative_to(printer.ROOT)}",
             f"  {time}, {math.ceil(self.filament_g)} g of filament, {self.plates} plate{'s' if self.plates != 1 else ''}"
-            + (", uses supports" if self.supports else ""),
+            + (", uses supports" if self.supports else ", no supports")
+            + (", uses brim" if any(p.get("brim") for p in self.details) else ", no brim"),
             "  presets: " + " | ".join(self.presets[k] for k in ("machine", "process", "filament")),
             f"  bed: {self.presets['bed_type']}",
         ]
@@ -261,7 +262,7 @@ class SliceResult:
         return "\n".join(lines)
 
 
-def slice_files(stls: list[Path], out_dir: Path, name: str) -> SliceResult:
+def slice_files(stls: list[Path], out_dir: Path, name: str, process=None) -> SliceResult:
     orca = printer.engine == "orca"
     if printer.profile_id == "custom" and not printer.slicer.get("machine"):
         raise SlicerError("Open the exported STL in your printer's slicer.")
@@ -308,6 +309,8 @@ def slice_files(stls: list[Path], out_dir: Path, name: str) -> SliceResult:
             data = presets.resolve(kind, chosen[kind])
         if orca:
             data.pop("inherits", None)
+        if kind == "process" and process:
+            data.update(process)
         if kind == "filament" and data.get("filament_type") != [printer.material]:
             raise SlicerError(f"Filament preset doesn't match {printer.material}. Select the correct preset.")
         if kind == "machine" and printer.profile_id in {"bambu-a1", "bambu-a1-mini"}:
@@ -360,7 +363,7 @@ def slice_files(stls: list[Path], out_dir: Path, name: str) -> SliceResult:
 
     plates = report.get("sliced_plates", [])
     warnings = [p["warning_message"] for p in plates if p.get("warning_message")]
-    details = inspect_plates(final, bed_type, warnings, orca)
+    details = inspect_plates(final, bed_type, warnings, orca, process)
     if not orca and len(details) != len(plates):
         raise SlicerError("Incomplete plate report. Open the file in Bambu Studio.")
     return SliceResult(
@@ -375,12 +378,19 @@ def slice_files(stls: list[Path], out_dir: Path, name: str) -> SliceResult:
     )
 
 
-def inspect_plates(path, bed, warnings, orca=False):
+def inspect_plates(path, bed, warnings, orca=False, process=None):
     details = []
     try:
         with zipfile.ZipFile(path) as archive:
             root = ET.fromstring(archive.read("Metadata/slice_info.config"))
             settings = json.loads(archive.read("Metadata/project_settings.config"))
+            for key, expected in (process or {}).items():
+                actual = settings.get(key)
+                if key in {"brim_width", "support_threshold_angle", "layer_height"} and actual is not None:
+                    if math.isclose(float(actual), float(expected), abs_tol=1e-5):
+                        continue
+                if actual != expected:
+                    warnings.append(f"Slicer changed {key} from {expected} to {actual}.")
             if settings.get("curr_bed_type") != bed:
                 warnings.append("Sliced plate surface differs from the selected plate.")
             if not orca and settings.get("printer_model") != printer.name:
@@ -404,6 +414,24 @@ def inspect_plates(path, bed, warnings, orca=False):
                         "timelapse"
                     ):
                         warnings.append(w.get("msg") or "Unknown slicer warning")
+                # Scan actual toolpath features without loading large G-code files into RAM.
+                has_support, has_brim = False, False
+                with archive.open(f"Metadata/plate_{index}.gcode") as stream:
+                    tail = b""
+                    while block := stream.read(1 << 20):
+                        data = tail + block
+                        has_support |= b"; FEATURE: Support" in data or b";TYPE:Support" in data
+                        has_brim |= b"; FEATURE: Brim" in data or b";TYPE:Brim" in data
+                        tail = data[-40:]
+                if not orca and has_support != (meta.get("support_used") == "true"):
+                    warnings.append(f"Plate {index}: support metadata disagrees with the toolpath.")
+                if process and not orca:
+                    if process["brim_type"] == "outer_only" and not has_brim:
+                        warnings.append(f"Plate {index}: requested brim was not generated.")
+                    if process["brim_type"] == "no_brim" and has_brim:
+                        warnings.append(f"Plate {index}: unexpected brim.")
+                    if process["enable_support"] == "0" and has_support:
+                        warnings.append(f"Plate {index}: unexpected supports.")
                 objects = ", ".join(o.get("name", "") for o in plate.findall("object"))
                 minutes, grams = float(meta["prediction"]) / 60, float(meta["weight"])
                 if not objects or not (0 < minutes < 1e6 and 0 < grams < 1e6):
@@ -414,7 +442,9 @@ def inspect_plates(path, bed, warnings, orca=False):
                         minutes=minutes,
                         grams=grams,
                         objects=objects,
-                        supports=meta["support_used"] == "true",
+                        pieces=[o.get("name", "") for o in plate.findall("object")],
+                        supports=has_support if not orca else meta["support_used"] == "true",
+                        brim=has_brim,
                     )
                 )
             if not details:

@@ -1,6 +1,9 @@
 """Read-only localhost preview. Only explicit CAD builds update it."""
 
 import json
+import subprocess
+import sys
+import os
 import secrets
 import time
 import webbrowser
@@ -23,6 +26,15 @@ def serve(args):
             if time.monotonic() >= deadline:
                 raise ValueError("No finished model yet. Run cad live again after building.")
             time.sleep(0.4)
+    if not args.no_open and not args.browser:
+        if sys.platform.startswith("linux") and not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
+            print(f"No desktop. Open {preview} on your computer.")
+            return 0
+        # Isolate native driver failures so a working HTML preview remains available.
+        result = subprocess.run([sys.executable, "-m", "cadkit.native", str(folder)])
+        if result.returncode == 0:
+            return 0
+        print("Desktop graphics unavailable. Opening the browser preview.")
     nonce = secrets.token_urlsafe(24)
     route = "/" + nonce + "/"
     last_seen = time.monotonic()
@@ -44,10 +56,12 @@ def serve(args):
                 mime = "text/html"
             else:
                 stamp = str(preview.stat().st_mtime_ns) if preview.is_file() else ""
-                state = status.read_text(encoding="utf8") if status.exists() else (
-                    "Ready" if stamp else "Waiting for the first build…"
+                state = (
+                    status.read_text(encoding="utf8")
+                    if status.exists()
+                    else ("Ready" if stamp else "Waiting for the first build…")
                 )
-                if state.endswith("…") and status.exists() and time.time()-status.stat().st_mtime > 1200:
+                if state.endswith("…") and status.exists() and time.time() - status.stat().st_mtime > 1200:
                     state = "Update interrupted · Check the agent"
                 model = None
                 if stamp and stamp != self.headers.get("X-Model"):
@@ -55,6 +69,7 @@ def serve(args):
                     model = json.loads(page.split("const data=", 1)[1].split(", gl=c.getContext", 1)[0])
                     if "image" not in model and (output / "views.png").is_file():
                         import base64
+
                         model["image"] = base64.b64encode((output / "views.png").read_bytes()).decode()
                 body = json.dumps(dict(stamp=stamp, status=state, model=model))
                 mime = "application/json"

@@ -2,6 +2,8 @@
 
 from build123d import *
 
+PRINT = {"use": "detail"}
+
 TEXT = "TOOLS"
 HEIGHT = 12
 DEPTH = 0.8

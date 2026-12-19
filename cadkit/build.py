@@ -32,6 +32,8 @@ class Result:
     clashes: list[tuple[str, str, float]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     assembled: bool = False
+    poses: dict = field(default_factory=dict)
+    process: dict = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
@@ -105,9 +107,19 @@ def on_plate(part):
 
 
 def build(
-    path: Path, overrides: dict[str, str] | None = None, images: bool = True, destination: Path | None = None
+    path: Path,
+    overrides: dict[str, str] | None = None,
+    images: bool = True,
+    destination: Path | None = None,
+    settings=None,
 ) -> Result:
+    from . import planning
+
     path = path.resolve()
+    if settings is None:
+        settings = planning.preferences(path)
+    if "PRINT" in (overrides or {}):
+        raise BuildError("Use the individual print flags instead of --set PRINT.")
     try:
         module = load_module(path, overrides or {})
     except Exception as exc:
@@ -128,6 +140,8 @@ def build(
     raw = as_parts(made, name)
     if not raw:
         raise BuildError("make() returned no parts")
+    if isinstance(settings.get("down"), dict) and set(settings["down"]) - set(raw):
+        raise BuildError("Bed face refers to a missing piece.")
     multiple = len(raw) > 1
 
     items, cursor = [], 0.0
@@ -136,7 +150,11 @@ def build(
             raise BuildError("Give each piece a simple name.")
         if not part.solids():
             raise BuildError(f"{part_name} needs a solid.")
-        placed = on_plate(part)
+        oriented, pose = planning.orientation(part, Mesh.of(part), settings, part_name)
+        result.poses[part_name] = pose
+        if pose["contact_mm2"] < 0.5:
+            result.warnings.append(f"{part_name}: no stable flat base. Add a flat or reorient.")
+        placed = on_plate(oriented)
         mesh = Mesh.of(placed)
         check = checks.check_part(part_name, placed, mesh)
         result.parts[part_name] = check
@@ -155,6 +173,7 @@ def build(
             Item(mesh, PALETTE[i % len(PALETTE)], {OVERHANG: check.overhang_mask, THIN: check.thin_mask})
         )
 
+    result.process = planning.process(settings, result.parts, result.poses)
     if images:
         sizes = "   ".join(
             f"{n} {c.size[0]:.1f} x {c.size[1]:.1f} x {c.size[2]:.1f} mm" for n, c in result.parts.items()
@@ -234,6 +253,8 @@ def _write_report(result: Result) -> None:
         "part_file": result.name,
         "printer": printer.profile_id,
         "material": printer.material,
+        "orientations": result.poses,
+        "process": result.process,
         "params": {k: v for k, v in result.params.items()},
         "parts": {n: c.as_dict() for n, c in result.parts.items()},
         "assembly_clashes": [{"a": a, "b": b, "overlap_mm3": round(v, 3)} for a, b, v in result.clashes],
@@ -257,6 +278,15 @@ def summary(result: Result) -> str:
             f"{c.volume_cm3:.1f} cm³ (~{c.grams:.0f} g solid)  "
             f"{'fits' if c.fits else 'TOO BIG'}  overhang {c.overhang_mm2:.0f} mm²  {thin}"
         )
+    for n, pose in result.poses.items():
+        lines.append(
+            f"  {n}: {pose['down']} down, {pose['yaw']}° turn, {pose['contact_mm2']} mm² bed contact"
+        )
+    p = result.process
+    lines.append(
+        f"  {p['layer_height']} mm layers, {p['wall_loops']} walls, {p['sparse_infill_density']} infill, "
+        f"supports {'on' if p['enable_support'] == '1' else 'off'}, brim {p['brim_type']}"
+    )
     if result.assembled:
         lines.append("  assembly: " + ("parts overlap" if result.clashes else "no overlaps"))
     warnings = [f"{n}: {w}" for n, c in result.parts.items() for w in c.warnings] + result.warnings

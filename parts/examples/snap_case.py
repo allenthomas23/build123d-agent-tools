@@ -3,6 +3,8 @@
 from build123d import *
 from cadkit import fit
 
+PRINT = {"use": "fit"}
+
 WIDTH = 55
 DEPTH = 32
 HEIGHT = 22

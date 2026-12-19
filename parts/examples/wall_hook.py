@@ -8,6 +8,8 @@ from build123d import *
 
 from cadkit import fit
 
+PRINT = {"use": "strong", "down": "keep", "load_axis": "x"}
+
 WIDTH = 20.0  # hook width (print height)
 PLATE_H = 70.0  # back plate height, against the wall
 THICK = 5.0  # thickness of the plate, arm and lip

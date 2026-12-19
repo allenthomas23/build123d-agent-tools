@@ -19,6 +19,8 @@ from build123d import *
 
 from cadkit import fit, printer
 
+PRINT = {{"use": "everyday"}}  # See docs/PRINTING.md
+
 # Parameters, in mm. Every size the user might want to change lives here.
 WIDTH = 40
 DEPTH = 30
@@ -48,6 +50,9 @@ def main(argv: list[str] | None = None) -> int:
             help="override a parameter for this run only (repeatable)",
         )
         p.add_argument("--printer", help="printer profile in printers/ (default: local.toml, then cad.toml)")
+        from .planning import options
+
+        options(p)
         p.add_argument("--material", help="filament (default: local.toml, then cad.toml)")
 
     b = sub.add_parser("build", help="run a part file: check it, export STL/STEP, render views")
@@ -82,8 +87,9 @@ def main(argv: list[str] | None = None) -> int:
     cal = sub.add_parser("calibrate", help="save fit corrections for this profile, nozzle and material")
     for k in ("press", "snug", "sliding", "loose", "compensation"):
         cal.add_argument("--" + k, type=float)
-    live = sub.add_parser("live", help="show each successful build in a browser")
+    live = sub.add_parser("live", help="show each successful build in a desktop window")
     live.add_argument("name")
+    live.add_argument("--browser", action="store_true", help="use the browser fallback")
     live.add_argument("--no-open", action="store_true")
     h = sub.add_parser("history", help="show design revisions and feedback")
     h.add_argument("name")
@@ -104,11 +110,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if getattr(args, "printer", None):
         os.environ["CAD_PRINTER"] = args.printer
-    if args.command != "configure" and getattr(args, "material", None):
-        os.environ["CAD_MATERIAL"] = args.material
 
     try:
         from . import setup, library, live
+
+        if args.command in {"build", "print", "slice"}:
+            from . import planning, printer
+
+            args.settings = planning.preferences(args.part, args)
+            if os.environ.get("CAD_MATERIAL"):
+                args.settings.setdefault("material", os.environ["CAD_MATERIAL"])
+            material = planning.requested_material(args.settings)
+            printer.select_material(material or printer.material)
+            printer.layer_height = planning.layer_height(args.settings, printer.PROFILE["layers"]["height"])
 
         return {
             "live": live.serve,
@@ -168,7 +182,7 @@ def _build(args, images: bool = True):
     try:
         from .build import build, summary
 
-        result = build(path, overrides, images=images)
+        result = build(path, overrides, images=images, settings=args.settings)
         update("Updated" if result.ok else "Updated · Check warnings")
     except Exception as exc:
         update("Build failed · Showing last successful preview")
@@ -194,16 +208,23 @@ def _slice(args):
     if result is None:
         return None, code
     stls = [f for f in result.files if f.suffix == ".stl"]
+
     def notify(label):
         if result.out_dir.name == "files":
             (result.out_dir.parent / ".status").write_text(label, encoding="utf8")
 
     notify("Slicing…")
     try:
-        sliced = slice_files(stls, result.out_dir, result.name)
+        sliced = slice_files(stls, result.out_dir, result.name, result.process)
     except Exception:
         notify("Slicing failed · Model still available")
         raise
+    if code and not result.warnings and not sliced.warnings:
+        from .planning import supported
+
+        if supported(result, sliced):
+            print("Support paths found for the flagged piece. Check removal access in the slicer.")
+            code = 0
     notify("Check print warnings" if code or sliced.warnings else "Sliced")
     print(sliced.summary())
     return sliced, 3 if (code or sliced.warnings) else 0
@@ -227,7 +248,10 @@ def cmd_status(args):
     state = lan.status(conn)
     if not state.get("gcode_state"):
         raise ValueError("No printer status. Check the printer screen.")
+    from . import feed
+
     print(lan.describe(state))
+    print(feed.describe(feed.selected(state)))
     return 0
 
 

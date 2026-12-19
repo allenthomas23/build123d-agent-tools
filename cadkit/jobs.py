@@ -6,7 +6,7 @@ import math
 import secrets
 import time
 
-from . import printer, bambu_lan as lan
+from . import printer, feed as feeds, bambu_lan as lan
 from .library import record, output
 from .slicer import find_studio
 
@@ -28,6 +28,7 @@ def inputs(args):
         presets=printer.slicer,
         target=digest(json.dumps(printer.connection, sort_keys=True).encode()),
         overrides=args.overrides,
+        settings=getattr(args, "settings", {}),
         plate=args.plate,
     )
 
@@ -45,9 +46,13 @@ def print_job(args, slice_part):
     folder = output(args.part.resolve())
     pending = folder / "pending.json"
     artifact = folder / (name + ".gcode.3mf")
+    if args.yes and not pending.exists():
+        raise ValueError("No pending print. Prepare it again.")
+    conn = lan.Connection.from_config(find_studio().ca_file)
+    state = lan.status(conn)
+    lan.ready(state)
+    selected = feeds.choose(state, getattr(args, "settings", {"use": "everyday"}))
     if args.yes:
-        if not pending.exists():
-            raise ValueError("No pending print. Prepare it again.")
         job = json.loads(pending.read_text())
         data = artifact.read_bytes()
         if (
@@ -57,8 +62,7 @@ def print_job(args, slice_part):
             or job["file"] != digest(data)
         ):
             raise ValueError("Approval expired or the design, settings or slice changed. Ask again.")
-        conn = lan.Connection.from_config(find_studio().ca_file)
-        lan.ready(lan.status(conn))
+        feeds.check(state, job["feed"])
         # Only one process can claim this pending job.
         claimed = folder / (args.yes + ".claimed")
         pending.rename(claimed)
@@ -68,7 +72,7 @@ def print_job(args, slice_part):
         title = "cad_" + args.yes[:12]
         remote = lan.upload(conn, data, title + ".gcode.3mf")
         record(name, "start requested", plate=job["plate"], file=job["file"], title=title)
-        state = lan.start(conn, remote, title, plate=job["plate"]["index"])
+        state = lan.start(conn, remote, title, plate=job["plate"]["index"], expected_feed=selected)
         record(name, "started", title=title)
         print("STARTED", lan.describe(state))
         return 0
@@ -90,11 +94,13 @@ def print_job(args, slice_part):
         created=time.time(),
         nonce=secrets.token_hex(12),
         inputs=before,
+        feed=selected,
         plate=plate,
         file=digest(artifact.read_bytes()),
     )
-    conn = lan.Connection.from_config(find_studio().ca_file)
-    lan.ready(lan.status(conn))
+    state = lan.status(conn)
+    lan.ready(state)
+    feeds.check(state, selected)
     pending.write_text(json.dumps(job))
     feed = (
         "AMS slot " + str(printer.connection.get("ams_mapping", [0])[0] + 1)
@@ -104,7 +110,7 @@ def print_job(args, slice_part):
     print(
         f"READY, NOT SENT. {printer.name}, plate {index}: {plate['objects']}. "
         f"{math.ceil(plate['minutes'])} min, {math.ceil(plate['grams'])} g {printer.material}, {feed}. "
-        f"Supports: {plate['supports']}. Confirm {sliced.presets['bed_type']} is clear, "
+        f"Supports: {plate['supports']}. Brim: {plate.get('brim', False)}. Confirm {sliced.presets['bed_type']} is clear, "
         "the specified filament is loaded and someone will watch the first layer."
     )
     print(f"Only after approval repeat this command with --yes {ticket(job)} (expires in 30 minutes).")

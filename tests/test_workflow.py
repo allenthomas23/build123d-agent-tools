@@ -124,6 +124,18 @@ class TestPrint(unittest.TestCase):
             jobs.print_job(self.args, self.slice)
         self.upload.assert_not_called()
 
+    def test_changed_plan_and_spool(self):
+        self.args.settings = {"use": "strong", "walls": 4}
+        self.prepare()
+        self.args.settings["walls"] = 3
+        with self.assertRaises(ValueError):
+            jobs.print_job(self.args, self.slice)
+        self.args.settings["walls"] = 4
+        self.status.return_value = {"gcode_state": "IDLE", "vt_tray": {"tray_type": "PLA"}}
+        with self.assertRaises(ValueError):
+            jobs.print_job(self.args, self.slice)
+        self.upload.assert_not_called()
+
     def test_warning(self):
         self.slice.return_value = (self.result, 3)
         with self.assertRaises(ValueError):

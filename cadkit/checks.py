@@ -32,6 +32,7 @@ class PartCheck:
     overhang_mask: np.ndarray = field(repr=False)
     thin_mask: np.ndarray = field(repr=False)
     warnings: list[str] = field(default_factory=list)
+    overhang_warning: str | None = None
 
     def as_dict(self) -> dict:
         return {
@@ -91,6 +92,7 @@ def check_part(name: str, part, mesh: Mesh) -> PartCheck:
             "or plan on supports".format(printer.max_bridge)
         )
 
+    overhang_warning = warnings[-1] if overhang_mm2 > 1.0 else None
     thin, thinnest = _thin_walls(mesh, normals, centroids)
     thin_mm2 = float(areas[thin].sum())
     if thin_mm2 > 0:
@@ -114,6 +116,7 @@ def check_part(name: str, part, mesh: Mesh) -> PartCheck:
         overhang,
         thin,
         warnings,
+        overhang_warning,
     )
 
 
