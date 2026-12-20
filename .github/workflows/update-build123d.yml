@@ -1,0 +1,88 @@
+name: Update build123d
+
+on:
+  schedule:
+    - cron: '23 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: update-build123d
+
+env:
+  UV_PYTHON: '3.13'
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      lock: ${{ steps.resolve.outputs.lock }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.14.0'
+          enable-cache: false
+      - name: Check for a newer stable release
+        id: resolve
+        run: |
+          cp uv.lock "$RUNNER_TEMP/previous.lock"
+          uv lock --upgrade-package build123d --no-build
+          python3 - "$RUNNER_TEMP/previous.lock" <<'PY'
+          import os, re, sys, tomllib
+
+          def version(path):
+              with open(path, "rb") as f:
+                  packages = tomllib.load(f)["package"]
+              return next(p["version"] for p in packages if p["name"] == "build123d")
+
+          old, new = version(sys.argv[1]), version("uv.lock")
+          print(f"build123d {old} -> {new}")
+          if old != new:
+              if not re.fullmatch(r"[0-9]+(?:[.][0-9]+)+", new) or tuple(map(int, new.split("."))) <= tuple(map(int, old.split("."))):
+                  sys.exit("Expected a newer stable build123d release")
+              with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+                  print(f"version={new}", file=f)
+          PY
+          echo "lock=$(git hash-object uv.lock)" >> "$GITHUB_OUTPUT"
+      - name: Run tests and build all examples
+        if: steps.resolve.outputs.version != '' || github.event_name == 'workflow_dispatch'
+        env:
+          CAD_LOOPBACK: '1'
+        run: |
+          uv sync --locked
+          uv run --locked python -m unittest discover -s tests -v
+          for part in parts/examples/*.py; do
+            xvfb-run -a uv run --locked cad build "$part"
+          done
+
+  publish:
+    needs: check
+    if: needs.check.outputs.version != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.14.0'
+          enable-cache: false
+      - name: Publish only the tested lockfile
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          TESTED_LOCK: ${{ needs.check.outputs.lock }}
+        run: |
+          uv lock --upgrade-package build123d --no-build
+          test "$(git hash-object uv.lock)" = "$TESTED_LOCK"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Update build123d to $VERSION" -- uv.lock
+          git push origin HEAD:main
