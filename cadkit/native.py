@@ -113,18 +113,18 @@ class Viewer:
         self.hint = _text("", 0.035, 0.039, 14)
         for actor in (self.title, self.dimensions, self.message, self.hint):
             self.renderer.AddViewProp(actor)
-        self.ring = vtk.vtkRegularPolygonSource()
-        self.ring.SetNumberOfSides(24)
-        self.ring.SetRadius(4)
-        self.dot = vtk.vtkActor2D()
-        mapper = vtk.vtkPolyDataMapper2D()
-        mapper.SetInputConnection(self.ring.GetOutputPort())
-        self.dot.SetMapper(mapper)
-        self.dot.GetPositionCoordinate().SetCoordinateSystemToNormalizedViewport()
-        self.dot.SetPosition(0.043, 0.1)
-        self.dot.GetProperty().SetColor(0.07, 0.35, 0.61)
-        self.dot.VisibilityOff()
-        self.renderer.AddViewProp(self.dot)
+        self.progress = _text("", 0.5, 0.95, 22, True)
+        style = self.progress.GetTextProperty()
+        style.SetJustificationToCentered()
+        style.SetVerticalJustificationToCentered()
+        style.SetBackgroundColor(1, 0.96, 0.96)
+        style.SetBackgroundOpacity(1)
+        style.SetFrameColor(1, 0.96, 0.96)
+        style.FrameOn()
+        style.SetFrameWidth(7)
+        self.progress.VisibilityOff()
+        self.progress.PickableOff()
+        self.renderer.AddViewProp(self.progress)
         self.actors = []
         self.assembled = None
         self.stamp = None
@@ -134,7 +134,7 @@ class Viewer:
         self.inspector = Inspector(self)
         self.revision = None
         self.shortcuts = _text(
-            "D dimensions     Click to select or measure     [  ] revisions     L latest     P sliced preview",
+            "Click a face to select    D dimensions    M measure    [  ] revisions    L latest    P sliced preview",
             0.035,
             0.012,
             13,
@@ -142,17 +142,24 @@ class Viewer:
         self.renderer.AddViewProp(self.shortcuts)
         self.worker = None
         self.notice = None
-        self.button = _text("  Prepare to Print  ", 0.965, 0.935, 16, True)
-        style = self.button.GetTextProperty()
+        self.button = self.add_button("  Prepare to Print  ", 0.935)
+        self.reset_button = self.add_button("  Reset View  ", 0.86)
+        self.reload()
+
+    def add_button(self, label, y):
+        button = _text(label, 0.965, y, 16, True)
+        style = button.GetTextProperty()
+        style.SetFrameColor(0.20, 0.27, 0.36)
+        style.SetBackgroundColor(0.20, 0.27, 0.36)
         style.SetJustificationToRight()
         style.SetVerticalJustificationToCentered()
         style.SetColor(1, 1, 1)
         style.SetBackgroundOpacity(1)
         style.FrameOn()
         style.SetFrameWidth(8)
-        self.button.PickableOff()
-        self.renderer.AddViewProp(self.button)
-        self.reload()
+        button.PickableOff()
+        self.renderer.AddViewProp(button)
+        return button
 
     def update_button(self, busy):
         disabled = busy or self.revision is not None
@@ -162,10 +169,10 @@ class Viewer:
         style.SetBackgroundColor(*color)
         self.button.SetInput("  Preparing…  " if self.worker else "  Prepare to Print  ")
 
-    def print_hit(self, x, y):
+    def button_hit(self, button, x, y):
         bounds = [0.0] * 4
-        self.button.GetBoundingBox(self.renderer, bounds)
-        origin_x, origin_y = self.button.GetPositionCoordinate().GetComputedDisplayValue(self.renderer)
+        button.GetBoundingBox(self.renderer, bounds)
+        origin_x, origin_y = button.GetPositionCoordinate().GetComputedDisplayValue(self.renderer)
         return bounds[0] <= x - origin_x <= bounds[1] and bounds[2] <= y - origin_y <= bounds[3]
 
     def prepare(self):
@@ -221,15 +228,14 @@ class Viewer:
         self.verts = verts - center
         self.names = self.assembly_names if assembled else self.part_names
         self.inspector.refresh(lo, hi, center, items)
-        self.title.SetInput(
-            self.folder.name.replace("_", " ").title()
-            + (f"   /   Revision {self.revision}" if self.revision else "")
-            + ("   /   Assembled" if assembled else "   /   Print layout")
-        )
+        self.view_name = "Assembled" if assembled else "Print layout"
+        if self.revision is not None:
+            self.view_name += f"   /   Revision {self.revision}"
+        self.update_title(self.progress.GetVisibility())
         self.dimensions.SetInput("\n".join(sizes))
         self.hint.SetInput(
-            "Drag to rotate    Shift + drag to pan    Scroll to zoom    Home to reset    10 mm grid"
-            + ("    Space to switch views" if can_toggle else "")
+            "Drag to rotate    Shift-drag to pan    Scroll to zoom    0 reset view    10 mm grid"
+            + ("    Space switches views" if can_toggle else "")
         )
         if self.stamp is None:
             self.reset()
@@ -237,6 +243,11 @@ class Viewer:
             self.reset_scale()
         else:
             self.renderer.ResetCameraClippingRange()
+
+    def update_title(self, busy):
+        # The window already shows the part name. Leave room for progress on narrow screens.
+        prefix = "" if busy else self.folder.name.replace("_", " ").title() + "   /   "
+        self.title.SetInput(prefix + self.view_name)
 
     def reset(self):
         w, h = self.window.GetSize()
@@ -278,7 +289,9 @@ class Viewer:
                 open_slice(self.folder)
             except (OSError, ValueError, RuntimeError) as exc:
                 self.inspector.info.SetInput(str(exc)[:100])
-        elif key == "Home":
+        elif key in ("m", "M"):
+            self.inspector.toggle_measure()
+        elif key in ("Home", "0", "KP_0"):
             self.reset()
         else:
             return
@@ -329,15 +342,16 @@ class Viewer:
         elif self.notice and state.endswith("…"):
             self.notice = None
         state = self.notice or state
-        self.update_button(state.endswith("…"))
-        if state.endswith("…"):
-            self.ring.SetRadius(5 + 2 * np.sin(time.monotonic() * 6))
-            self.dot.VisibilityOn()
-            self.message.SetPosition(0.061, 0.088)
+        busy = state.endswith("…")
+        self.update_button(busy)
+        self.update_title(busy)
+        self.progress.SetVisibility(busy)
+        self.message.SetVisibility(not busy)
+        if busy:
+            self.progress.SetInput(f"  {state}  ")
+            red = 0.78 + 0.12 * np.sin(time.monotonic() * 4)
+            self.progress.GetTextProperty().SetColor(red, 0.035, 0.06)
             changed = True
-        else:
-            self.dot.VisibilityOff()
-            self.message.SetPosition(0.035, 0.088)
         if state != self.last_message:
             self.message.SetInput(state)
             warn = any(word in state.lower() for word in ("warning", "failed", "interrupted"))

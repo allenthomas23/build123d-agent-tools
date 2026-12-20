@@ -107,3 +107,50 @@ class TestPreview(unittest.TestCase):
                 Viewer.prepare(viewer)
                 Viewer.prepare(viewer)
                 launch.assert_called_once()
+
+    def test_face_picks_replace_selection_until_measurement_enabled(self):
+        import json
+        import numpy as np
+        from unittest.mock import Mock
+        from cadkit.inspect_view import Inspector
+        from cadkit.mesh import Mesh
+
+        with tempfile.TemporaryDirectory() as tmp, patch("cadkit.inspect_view.vtk.vtkCellPicker") as factory:
+            v = Mock(
+                folder=Path(tmp),
+                actors=[object(), object()],
+                names=["box"],
+                stamp=1,
+                revision=None,
+                assembled=False,
+            )
+            v.camera.GetParallelScale.return_value = 10
+            v.window.GetSize.return_value = (1024, 720)
+            inspector = Inspector(v)
+            self.assertFalse(inspector.visible)
+            inspector.center = np.zeros(3)
+            mesh = Mesh(
+                np.array([[0.0, 0, 0], [10.0, 0, 0], [0.0, 10, 0], [0.0, 0, 10]]),
+                np.array([[0, 1, 2], [0, 3, 1]]),
+                np.array([1, 2]),
+            )
+            inspector.items = [SimpleNamespace(mesh=mesh)]
+            picker = factory.return_value
+            picker.GetActor.return_value = v.actors[0]
+            picker.GetPickNormal.return_value = (0, 0, 1)
+            selected = v.folder / "selection.json"
+
+            def two_clicks():
+                for index, point in enumerate([(3, 3, 0), (3, 0, 4)]):
+                    picker.GetCellId.return_value = index
+                    picker.GetPickPosition.return_value = point
+                    inspector.pick(10, 10)
+                return json.loads(selected.read_text())
+
+            result = two_clicks()
+            self.assertEqual([p["face"] for p in result["points"]], [2])
+            self.assertNotIn("distance_mm", result)
+            inspector.toggle_measure()
+            self.assertEqual(two_clicks()["distance_mm"], 5)
+            inspector.toggle_measure()
+            self.assertFalse(selected.exists())

@@ -49,7 +49,8 @@ class Inspector:
         self.arrows = []
         self.marks = []
         self.points = []
-        self.visible = True
+        self.visible = False
+        self.measuring = False
         self.info = _text("", 0.035, 0.135, 15, True)
         self.info.GetTextProperty().SetColor(0.7, 0.23, 0.04)
         viewer.renderer.AddViewProp(self.info)
@@ -65,8 +66,11 @@ class Inspector:
         style.OnLeftButtonUp()
         obj = self.v.interactor
         if self.start and np.linalg.norm(np.subtract(obj.GetEventPosition(), self.start)) < 4:
-            if self.v.print_hit(*self.start):
+            if self.v.button_hit(self.v.button, *self.start):
                 self.v.prepare()
+            elif self.v.button_hit(self.v.reset_button, *self.start):
+                self.v.reset()
+                self.v.window.Render()
             else:
                 self.pick(*obj.GetEventPosition())
         self.start = None
@@ -76,11 +80,16 @@ class Inspector:
             self.v.renderer.RemoveViewProp(actor)
         self.points = []
         self.marks = []
-        self.info.SetInput("")
+        self.info.SetInput("Measure mode · Click two points · M to return to faces" if self.measuring else "")
+        (self.v.folder / "selection.json").unlink(missing_ok=True)
+
+    def toggle_measure(self):
+        self.measuring = not self.measuring
+        self.clear()
 
     def refresh(self, lo, hi, center, items):
+        self.measuring = False
         self.clear()
-        (self.v.folder / "selection.json").unlink(missing_ok=True)
         self.center = center
         self.items = items
         for a in self.arrows:
@@ -109,7 +118,6 @@ class Inspector:
             picker.AddPickList(a)
         if not picker.Pick(x, y, 0, v.renderer):
             self.clear()
-            (v.folder / "selection.json").unlink(missing_ok=True)
             v.window.Render()
             return
         i = v.actors.index(picker.GetActor())
@@ -126,7 +134,7 @@ class Inspector:
             "normal": np.round(picker.GetPickNormal(), 4).tolist(),
         }
         record.update((mesh.features or {}).get(str(face), {}))
-        if face is not None:
+        if self.measuring and face is not None:
             # A triangle edge shared with the same CAD face is a tessellation line.
             # Only snap to the boundary of a face.
             tri = mesh.verts[mesh.tris[mesh.face_ids == face]]
@@ -147,19 +155,20 @@ class Inspector:
                     pos = hits[best]
                     point = pos - self.center
                     record["position_mm"] = pos.round(4).tolist()
-        if len(self.points) >= 2:
+        if not self.measuring or len(self.points) >= 2:
             self.clear()
         self.points.append(record)
-        radius = v.camera.GetParallelScale() * 0.015
-        sphere = vtk.vtkSphereSource()
-        sphere.SetCenter(*point)
-        sphere.SetRadius(radius)
-        mapper = vtk.vtkPolyDataMapper()
-        mapper.SetInputConnection(sphere.GetOutputPort())
-        marker = vtk.vtkActor()
-        marker.SetMapper(mapper)
-        marker.GetProperty().SetColor(1, 0.33, 0.03)
-        self.mark(marker)
+        if self.measuring:
+            radius = v.camera.GetParallelScale() * 0.015
+            sphere = vtk.vtkSphereSource()
+            sphere.SetCenter(*point)
+            sphere.SetRadius(radius)
+            mapper = vtk.vtkPolyDataMapper()
+            mapper.SetInputConnection(sphere.GetOutputPort())
+            marker = vtk.vtkActor()
+            marker.SetMapper(mapper)
+            marker.GetProperty().SetColor(1, 0.33, 0.03)
+            self.mark(marker)
         if face is not None:
             ids = mesh.tris[mesh.face_ids == face]
             from .mesh import Mesh
@@ -180,18 +189,16 @@ class Inspector:
             "view": "assembly" if v.assembled else "layout",
             "points": self.points,
         }
-        msg = f"{label}   ·   " + ", ".join(f"{n:.2f}" for n in pos) + " mm    Click another point to measure"
-        if "cylindrical_diameter_mm" in record:
-            msg = f"{label}   ·   Cylinder diameter {record['cylindrical_diameter_mm']:g} mm"
-        if "boundary_segment_mm" in record:
-            msg = "Edge   ·   " + msg
+        msg = f"{label.replace('_', ' ').capitalize()}   ·   Face selected"
+        if self.measuring:
+            msg = "Measure mode · Click the second point · M to return to faces"
         if len(self.points) == 2:
             a = np.array(self.points[0]["position_mm"]) - self.center
             length = float(np.linalg.norm(a - point))
             payload["distance_mm"] = round(length, 3)
             if length > 0.0001:
                 self.mark(arrow(a, point, length))
-            msg = f"Point distance   {length:.2f} mm    Click again to start over"
+            msg = f"Point distance   {length:.2f} mm    M to return to faces"
         self.info.SetInput(msg)
         path = v.folder / "selection.json"
         temp = path.with_suffix(".tmp")

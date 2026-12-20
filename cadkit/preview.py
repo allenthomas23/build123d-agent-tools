@@ -50,13 +50,14 @@ button{background:white;padding:10px 16px;border:1px solid #ced7de;border-radius
 #sizes{white-space:pre-line;margin-right:auto;font-weight:600}[hidden]{display:none!important}
 #still{width:100vw;height:72dvh;margin-top:14dvh;object-fit:contain}
 #progress{display:inline-flex;align-items:center;gap:9px;background:white;padding:9px 15px;border-radius:24px;box-shadow:0 2px 9px #14253b12}
-#progress.busy:before{content:"";width:16px;height:16px;border:3px solid #cde1f6;border-top-color:#1766b0;border-radius:50%;animation:spin .8s linear infinite}
+#progress.busy{position:fixed;left:50%;top:12px;transform:translateX(-50%);color:#c90915;font-size:20px;z-index:1;white-space:nowrap}
+body:has(#progress.busy) header{top:76px}
+#progress.busy:before{content:"";width:16px;height:16px;border:3px solid #ffd6d9;border-top-color:#c90915;border-radius:50%;animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 #progress:empty{display:none}
-body.loading #progress{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%)}
 body.loading header,body.loading #hint{visibility:hidden}
 </style>
-<body class="loading"><canvas id=c hidden></canvas><img id=still hidden alt="Rendered views of the part"><header><div id=sizes></div><button id=toggle></button><button id=pan>Pan</button><button id=reset>Reset</button></header>
+<body class="loading"><canvas id=c hidden></canvas><img id=still hidden alt="Rendered views of the part"><header><div id=sizes></div><button id=toggle></button><button id=pan>Pan</button><button id=reset>Reset View</button></header>
 <footer><strong id="progress" role="status" class="busy">Loading preview…</strong><span id=hint>Drag to rotate · Shift-drag to pan · Scroll to zoom · Dimensions in print orientation</span></footer>
 <script>
 const c=document.getElementById('c'),progress=document.getElementById('progress');
@@ -131,5 +132,6 @@ c.onpointerdown=e=>c.setPointerCapture(e.pointerId);
 c.onpointermove=e=>{if(c.hasPointerCapture(e.pointerId)){if(panning||e.shiftKey){dx+=2*e.movementX/innerWidth;dy-=2*e.movementY/innerHeight}else{yaw+=e.movementX*.01;pitch+=e.movementY*.01}draw()}};
 c.onwheel=e=>{e.preventDefault();zoom=Math.max(.3,Math.min(6,zoom*Math.exp(-e.deltaY*.001)));draw()};
 onresize=()=>{c.width=innerWidth*devicePixelRatio;c.height=innerHeight*devicePixelRatio;draw()};
+addEventListener("keydown",e=>{if(e.key==="0")reset.onclick()});
 reset.onclick();onresize();if(data){loadModel(data);message('')}else poll();
 </script>"""

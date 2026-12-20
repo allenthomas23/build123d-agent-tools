@@ -4,7 +4,7 @@ Open this folder in Codex or Claude Code. Describe what you need, add a photo if
 
 > Make a stand for my phone. It's 78 mm wide and 9 mm thick with the case. Show me as you go.
 
-A desktop preview opens after the first build. Drag to rotate, Shift-drag to move, scroll to zoom and press Space to switch assembly views. Click a feature to select it or two points to measure. D toggles dimensions. Use [ and ] for revisions, L for latest and P for the sliced preview. Each project stays in `designs/<name>/`. Open `files/preview.html` anytime. The STL and editable STEP files are beside it.
+A desktop preview opens after the first build. Drag to rotate, Shift-drag to move, scroll to zoom and press Space to switch assembly views. Click a face to select it. **Reset View** or **0** restores the starting angle and zoom. D toggles dimensions and M toggles measurement mode. Use [ and ] for revisions, L for latest and P for the sliced preview. Each project stays in `designs/<name>/`. Open `files/preview.html` anytime. The STL and editable STEP files are beside it.
 
 Try “Show my designs”, “Widen this hole”, “Test the fit first” or “Return to the previous version”. You can also attach a STEP file, a simple closed STL or a photo of a failed print.
 
