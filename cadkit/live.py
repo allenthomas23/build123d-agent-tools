@@ -27,6 +27,12 @@ def serve(args):
                 raise ValueError("No finished model yet. Run cad live again after building.")
             time.sleep(0.4)
     if not args.no_open and not args.browser:
+        from .graphics import needs_software
+
+        if needs_software():
+            print(f"Desktop access needed. Run cad live {args.name} with graphics access once. "
+                  f"Or open {preview} to view this build.")
+            return 1
         if sys.platform.startswith("linux") and not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
             print(f"No desktop. Open {preview} on your computer.")
             return 0

@@ -83,6 +83,10 @@ def print_command(folder, stamp):
 
 class Viewer:
     def __init__(self, folder, offscreen=False):
+        from .graphics import needs_software
+
+        if needs_software():
+            raise RuntimeError("The native preview needs desktop graphics access.")
         self.folder = Path(folder)
         self.preview = self.folder / "files" / "preview.html"
         self.status = self.folder / ".status"

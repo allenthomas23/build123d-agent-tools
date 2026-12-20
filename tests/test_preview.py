@@ -28,7 +28,8 @@ class TestPreview(unittest.TestCase):
                 live.serve(SimpleNamespace(name="sample", no_open=False, browser=True))
             browser.assert_called_once()
 
-    def test_desktop_default_needs_no_http_server(self):
+    @patch("cadkit.graphics.needs_software", return_value=False)
+    def test_desktop_default_needs_no_http_server(self, _graphics):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             (folder / "sample.py").touch()

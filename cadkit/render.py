@@ -35,6 +35,13 @@ class Item:
 
 def render(items: list[Item], path: Path, title: str, legend: str = "", size: int = 1500, grid: bool = True) -> Path:
     """Write a 3 x 2 grid of views to `path`."""
+    from .graphics import needs_software
+
+    if needs_software():
+        from .software import render as software_render
+
+        return software_render(items, path, title, legend, size, grid)
+
     actors = [_part_actor(it) for it in items] + [_edge_actor(it.mesh) for it in items]
     all_verts = np.vstack([it.mesh.verts for it in items])
     lo, hi = all_verts.min(axis=0), all_verts.max(axis=0)
