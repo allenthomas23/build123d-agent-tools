@@ -363,6 +363,8 @@ def slice_files(stls: list[Path], out_dir: Path, name: str, process=None) -> Sli
             f"Bambu Studio couldn't slice it: {message} (log: {(work / 'slicer.log').relative_to(printer.ROOT)})"
         )
 
+    if process and not orca:
+        preserve_process_settings(work / target, process)
     final = out_dir / target
     (work / target).replace(final)
     for leftover in work.glob("plate_*.gcode"):
@@ -383,6 +385,41 @@ def slice_files(stls: list[Path], out_dir: Path, name: str, process=None) -> Sli
         warnings,
         details,
     )
+
+
+def preserve_process_settings(path: Path, process: dict) -> None:
+    """Record CLI process overrides so Studio retains them when reopening the project."""
+    config_name = "Metadata/project_settings.config"
+    temporary = path.with_suffix(".tmp")
+    try:
+        with zipfile.ZipFile(path) as source:
+            config = json.loads(source.read(config_name))
+            if not process.keys() <= config.keys():
+                raise SlicerError("Some requested print settings are missing from the project.")
+            count = len(config["filament_settings_id"]) + 2
+            groups = config.get("different_settings_to_system", [""] * count)
+            if len(groups) != count or not all(isinstance(group, str) for group in groups):
+                raise SlicerError("Unexpected project override format.")
+            # Bambu Studio uses a semicolon-separated list in the process slot.
+            # Preserve any overrides already recorded by the slicer.
+            existing = groups[0]
+            added = sorted(process.keys() - set(existing.split(";")))
+            if not added:
+                return
+            groups[0] = ";".join(filter(None, [existing, *added]))
+            config["different_settings_to_system"] = groups
+            with zipfile.ZipFile(temporary, "w") as output:
+                for entry in source.infolist():
+                    if entry.filename == config_name:
+                        output.writestr(entry, json.dumps(config, indent=2).encode("utf-8"))
+                    else:
+                        with source.open(entry) as src, output.open(entry, "w") as dst:
+                            shutil.copyfileobj(src, dst)
+        temporary.replace(path)
+    except (OSError, KeyError, TypeError, ValueError, zipfile.BadZipFile) as exc:
+        raise SlicerError("Could not preserve the project's print settings.") from exc
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def inspect_plates(path, bed, warnings, orca=False, process=None):

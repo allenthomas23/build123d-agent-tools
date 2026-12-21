@@ -69,3 +69,31 @@ class TestOnboarding(unittest.TestCase):
             self.assertEqual(cli.main(["print", "sample.py", "--lan"]), 4)
             direct.assert_called_once()
             self.assertIsNone(direct.call_args.args[0].yes)
+
+    def test_project_preserves_process_overrides_and_toolpaths(self):
+        import json
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "test.gcode.3mf"
+            settings = {
+                "filament_settings_id": ["PLA"],
+                "different_settings_to_system": ["seam_position", "filament_flow_ratio", ""],
+                "enable_support": "1",
+                "wall_loops": "4",
+            }
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("Metadata/project_settings.config", json.dumps(settings))
+                archive.writestr("Metadata/plate_1.gcode", b"; FEATURE: Support")
+            overrides = {"enable_support": "1", "wall_loops": "4"}
+            slicer.preserve_process_settings(path, overrides)
+            slicer.preserve_process_settings(path, overrides)
+            with zipfile.ZipFile(path) as archive:
+                actual = json.loads(archive.read("Metadata/project_settings.config"))
+                self.assertEqual(
+                    actual["different_settings_to_system"],
+                    ["seam_position;enable_support;wall_loops", "filament_flow_ratio", ""],
+                )
+                self.assertEqual(actual["wall_loops"], "4")
+                self.assertEqual(archive.read("Metadata/plate_1.gcode"), b"; FEATURE: Support")
+                self.assertIsNone(archive.testzip())

@@ -11,6 +11,6 @@ Use `uv run cad` from here. Run commands and fix errors yourself. Ask about the 
 
 ## Printing
 
-Use `slice FILE` for estimates. Users can click **Prepare to Print** in the desktop preview. On request run `print FILE` to open the checked slice in Bambu Studio. Keep cloud settings unchanged. Summarize time, filament, plate and cleanup. Have the user verify printer, loaded spool and clear bed, confirm in Studio and watch the first layer. Never click Print for them.
+Use `slice FILE` for estimates. Users can click **Prepare to Print** in the desktop preview. On request run `print FILE` to open the checked slice in Bambu Studio. Keep cloud settings unchanged. When reviewing a project in Studio, check that supports, walls and other requested settings survived opening before re-slicing. Summarize time, filament, plate and cleanup. Have the user verify printer, loaded spool and clear bed, confirm in Studio and watch the first layer. Never click Print for them.
 
 Only for explicitly requested direct LAN printing, follow [LAN instructions](docs/TOOLS.md#direct-lan-printing). Never request or expose credentials.
